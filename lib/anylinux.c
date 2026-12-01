@@ -264,6 +264,7 @@ static const char* vars_to_unset[] = {
 	"TCL_LIBRARY",
 	"TEXTDOMAINDIR",
 	"TK_LIBRARY",
+	"TZDIR",
 	"VK_DRIVER_FILES",
 	"WEBKIT_EXEC_PATH",
 	"WEBKIT_INJECTED_BUNDLE_PATH",

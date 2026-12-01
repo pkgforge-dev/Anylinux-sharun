@@ -27,6 +27,8 @@ This fork is used by the [Anylinux-AppImages](https://github.com/pkgforge-dev/An
 
 - **Additional env vars**: Auto sets `LADSPA_PATH`, `FREI0R_PATH`, `MLT_REPOSITORY`, `MLT_PROFILES_PATH`, `MLT_PRESETS_PATH`, `GS_LIB`, `OPENSSL_CONF`, `QT_XKB_CONFIG_ROOT`, `PEAS_PLUGIN_LOADERS_DIR` and likely more in the future.
 
+- **`TZDIR`**: When `TZDIR` is not set, walks `XDG_DATA_DIRS` and uses the first `zoneinfo` directory found. An existing `TZDIR` is left untouched.
+
 - **Bun workaround**: Detects Bun binaries and uses alternative execution paths so they run correctly via temp dynamic linker in `/tmp`. (These break when executed with the dynamic linker directly).
 
 - **`sharun-preload` dir**: Every library found in `$SHARUN_DIR/lib/sharun-preload/` (or `lib32/sharun-preload/` for 32-bit binaries) is preloaded automatically, no `.preload` file needed. The classic `.preload` file method keeps working and its entries are resolved by name, so it can also reference libraries that live inside `sharun-preload/`. Files that are not `*.so` are ignored, and `path-mapping.so` is only preloaded when `PATH_MAPPING` is set, which allows shipping the library unconditionally.

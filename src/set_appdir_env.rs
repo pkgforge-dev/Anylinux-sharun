@@ -324,6 +324,23 @@ fn is_alsa_plugin_bundled(library_path: &str, plugin: &str) -> bool {
 	})
 }
 
+fn set_tzdir_env(xdg_data_dirs: &str) {
+	if !get_env_var("TZDIR").is_empty() {
+		return
+	}
+
+	for dir in xdg_data_dirs.split(':') {
+		if dir.is_empty() || !Path::new(dir).is_absolute() {
+			continue
+		}
+		let zoneinfo = Path::new(dir).join("zoneinfo");
+		if zoneinfo.is_dir() {
+			env::set_var("TZDIR", zoneinfo);
+			break
+		}
+	}
+}
+
 fn set_share_env(sharun_dir: &str, library_path: &str, mesa_share: Option<&str>) {
 	let share_dir = PathBuf::from(format!("{sharun_dir}/share"));
 	let mesa_share_dir = mesa_share.and_then(|p| {
@@ -349,6 +366,7 @@ fn set_share_env(sharun_dir: &str, library_path: &str, mesa_share: Option<&str>)
 		}
 	}
 	let xdg_data_dirs = &get_env_var("XDG_DATA_DIRS");
+	set_tzdir_env(xdg_data_dirs);
 
 	if share_exists {
 		if let Ok(dir) = share_dir.read_dir() {
