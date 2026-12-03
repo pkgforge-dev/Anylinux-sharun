@@ -324,6 +324,10 @@ fn is_alsa_plugin_bundled(library_path: &str, plugin: &str) -> bool {
 	})
 }
 
+fn is_zoneinfo_dir(path: &Path) -> bool {
+	path.join("UTC").is_file() || path.join("Etc/UTC").is_file()
+}
+
 fn set_tzdir_env(xdg_data_dirs: &str) {
 	if !get_env_var("TZDIR").is_empty() {
 		return
@@ -334,7 +338,7 @@ fn set_tzdir_env(xdg_data_dirs: &str) {
 			continue
 		}
 		let zoneinfo = Path::new(dir).join("zoneinfo");
-		if zoneinfo.is_dir() {
+		if is_zoneinfo_dir(&zoneinfo) {
 			env::set_var("TZDIR", zoneinfo);
 			break
 		}
