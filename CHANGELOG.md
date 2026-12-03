@@ -1,4 +1,10 @@
 
+## [3.12.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.11.0...3.12.0) - 2026-12-03
+
+### ⛰️  Features
+
+- Set TZDIR from XDG_DATA_DIRS when unset ([#72](https://github.com/pkgforge-dev/Anylinux-sharun/pull/72)) - ([da57178](https://github.com/pkgforge-dev/Anylinux-sharun/commit/da57178bec8cbcfd35f4c19389c75b7ee6ba8250))
+
 ## [3.11.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.10.0...3.11.0) - 2026-11-26
 
 ### ⛰️  Features
