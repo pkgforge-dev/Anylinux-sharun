@@ -27,7 +27,7 @@ This fork is used by the [Anylinux-AppImages](https://github.com/pkgforge-dev/An
 
 - **Additional env vars**: Auto sets `LADSPA_PATH`, `FREI0R_PATH`, `MLT_REPOSITORY`, `MLT_PROFILES_PATH`, `MLT_PRESETS_PATH`, `GS_LIB`, `OPENSSL_CONF`, `QT_XKB_CONFIG_ROOT`, `PEAS_PLUGIN_LOADERS_DIR` and likely more in the future.
 
-- **`TZDIR`**: When `TZDIR` is not set, walks `XDG_DATA_DIRS` and uses the first `zoneinfo` directory containing a real TZif database (`UTC`/`Etc/UTC`). An existing `TZDIR` is left untouched. This skips directories that only ship `zone.tab`/`zone1970.tab`.
+- **`TZDIR`**: When `TZDIR` is not set, walks `XDG_DATA_DIRS` and uses the first `zoneinfo` directory containing `UTC` or `Etc/UTC`. An existing `TZDIR` is left untouched. This skips directories that only ship `zone.tab`/`zone1970.tab`.
 
 - **Bun workaround**: Detects Bun binaries and uses alternative execution paths so they run correctly via temp dynamic linker in `/tmp`. (These break when executed with the dynamic linker directly).
 
