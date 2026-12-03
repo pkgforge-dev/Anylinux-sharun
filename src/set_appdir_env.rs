@@ -325,6 +325,8 @@ fn is_alsa_plugin_bundled(library_path: &str, plugin: &str) -> bool {
 }
 
 fn is_zoneinfo_dir(path: &Path) -> bool {
+	// Etc/UTC is a core IANA zone. UTC is a default backward link.
+	// Checking both avoids treating a zone.tab-only directory as a tzdb.
 	path.join("UTC").is_file() || path.join("Etc/UTC").is_file()
 }
 
