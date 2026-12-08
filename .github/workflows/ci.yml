@@ -197,6 +197,11 @@ jobs:
           export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-cache"
           make -C lib CC="$RUNNER_TEMP/zig/zig cc -target ${{ matrix.glibctarget }}" LDFLAGS=-s
 
+      # only the x86_64 build runs on the runner
+      - name: Test anylinux.so environment cleaning
+        if: matrix.arch == 'x86_64'
+        run: sh tools/test-anylinux-env.sh lib/anylinux.so
+
       - name: Build stubs
         run: |
           export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-cache"
