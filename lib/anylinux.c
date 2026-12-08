@@ -66,6 +66,24 @@ static int appimage_exec_debug_enabled(void) {
 		fprintf(stderr, " [anylinux.so] >> " __VA_ARGS__); \
 	while (0)
 
+// Some apps remove APPDIR from the environment of the helpers they start,
+// the OpenCode desktop app does this for its sidecar server, and that
+// sidecar later starts the user's shell. SHARUN_DIR is set by sharun for
+// every process it launches and points to the same directory, so use it
+// when APPDIR is missing, otherwise the environment is never cleaned and
+// host programs get the bundled libc through LD_LIBRARY_PATH
+static const char *get_appdir(void) {
+	const char *appdir = getenv("APPDIR");
+	if (appdir && *appdir)
+		return appdir;
+
+	appdir = getenv("SHARUN_DIR");
+	if (appdir && *appdir)
+		return appdir;
+
+	return NULL;
+}
+
 // Override the name of the running program
 __attribute__((constructor))
 static void spoof_argv0(int argc, char **argv) {
@@ -88,7 +106,7 @@ static char saved_path[PATH_MAX] = "";
 
 __attribute__((constructor))
 static void capture_appdir_and_path(void) {
-	const char *a = getenv("APPDIR");
+	const char *a = get_appdir();
 	if (a)
 		strncpy(saved_appdir, a, sizeof(saved_appdir) - 1);
 	const char *p = getenv("PATH");
@@ -114,8 +132,8 @@ static void init_locale(void) {
 	}
 
 	// set LOCPATH to our bundled locales
-	const char *appdir = getenv("APPDIR");
-	if (appdir && *appdir) {
+	const char *appdir = get_appdir();
+	if (appdir) {
 		char lcdir[PATH_MAX];
 		snprintf(lcdir, sizeof(lcdir), "%s/shared/lib/locale", appdir);
 		setenv("LOCPATH", lcdir, 1);
@@ -325,12 +343,12 @@ static void restore_env_dirs(char **env) {
 }
 
 static char* const* create_cleaned_env(char* const* original_env) {
-	const char *appdir = getenv("APPDIR");
-	if (!appdir || !*appdir) {
-		DEBUG_PRINT("APPDIR is empty or NOT set!\n");
+	const char *appdir = get_appdir();
+	if (!appdir) {
+		DEBUG_PRINT("APPDIR and SHARUN_DIR are empty or NOT set!\n");
 		return original_env;
 	}
-	DEBUG_PRINT("APPDIR is set: %s\n", appdir);
+	DEBUG_PRINT("AppDir is: %s\n", appdir);
 
 	size_t env_count = 0;
 	while (original_env[env_count] != NULL)
@@ -383,9 +401,9 @@ static void env_free(char* const *env) {
 }
 
 static int is_external_process(const char *filename) {
-	const char *appdir = getenv("APPDIR");
-	if (!appdir || !*appdir) {
-		DEBUG_PRINT("APPDIR is empty or not set; treating %s as internal process\n", filename);
+	const char *appdir = get_appdir();
+	if (!appdir) {
+		DEBUG_PRINT("APPDIR and SHARUN_DIR are empty or not set; treating %s as internal process\n", filename);
 		return 0;
 	}
 
