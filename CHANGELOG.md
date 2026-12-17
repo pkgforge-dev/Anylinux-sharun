@@ -1,4 +1,10 @@
 
+## [3.12.1](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.12.0...3.12.1) - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- Bind the host driver directories in the bwrap wrapper ([#76](https://github.com/pkgforge-dev/Anylinux-sharun/pull/76)) - ([568d630](https://github.com/pkgforge-dev/Anylinux-sharun/commit/568d63091c42be76da0d02b7391700840da23446))
+
 ## [3.12.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.11.0...3.12.0) - 2026-12-03
 
 ### ⛰️  Features
