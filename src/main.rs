@@ -45,8 +45,7 @@ fn print_usage() {
 	                               Set to 0 to only use the bundled vulkan icds
 	SHARUN_ALLOW_LD_PRELOAD=1      Enables breaking LD_PRELOAD env variable
 	SHARUN_ALLOW_QT_PLUGIN_PATH=1  Enables breaking QT_PLUGIN_PATH env variable
-	SHARUN_NO_NVIDIA_EGL_PRIME=1   Disables NVIDIA EGL prime logic and the
-	                               host driver binds in the bwrap wrapper
+	SHARUN_NO_NVIDIA_EGL_PRIME=1   Disables NVIDIA EGL prime logic
 	SHARUN_PRINTENV=1              Print environment variables to stderr
 	SHARUN_LDNAME=ld.so            Specifies the name of the interpreter
 	SHARUN_OLD_KERNEL_COMPAT=1     Enable compatibility layer that allows

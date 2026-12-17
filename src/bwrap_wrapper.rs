@@ -11,12 +11,12 @@
 //   --setenv PATH ...        so binaries in $APPDIR/bin get executed always
 //   --proc /proc             so that sharun can read /proc/self/exe and work
 //
-// With the host's NVIDIA driver loaded it also binds the host library
-// directories (/usr/lib, /usr/lib64, /run/opengl-driver) read-only. quick-sharun
-// rewrites the /usr/lib strings of applications like WebKitGTK to point inside
-// the AppDir, which turns their own `--ro-bind-try /usr/lib /usr/lib` into a
-// bind of the AppDir, and the driver's userspace (GBM backends, EGL libraries)
-// would not exist in the sandbox.
+// It also binds the host library directories (/usr/lib, /usr/lib64,
+// /run/opengl-driver) read-only. quick-sharun rewrites the /usr/lib strings of
+// applications like WebKitGTK to point inside the AppDir, which turns their own
+// `--ro-bind-try /usr/lib /usr/lib` into a bind of the AppDir, and the host GPU
+// driver userspace (NVIDIA or Mesa with USE_HOST_DRIVERS: GBM backends, EGL
+// libraries) would not exist in the sandbox.
 //
 // It also rewrites hardcoded command paths (e.g. /usr/bin/xdg-dbus-proxy) to
 // their AppDir equivalents when found, so the AppImage's bundled binaries are
@@ -30,8 +30,6 @@
 
 use std::os::unix::io::{FromRawFd, IntoRawFd, RawFd};
 use std::path::Path;
-
-use crate::utils::get_env_var;
 
 use nix::unistd::{access, pipe, AccessFlags};
 
@@ -73,22 +71,8 @@ fn find_cmd_idx(args: &[String]) -> usize {
 /// application that is not patched by quick-sharun binds itself.
 const HOST_DRIVER_DIRS: [&str; 3] = ["/run/opengl-driver", "/usr/lib", "/usr/lib64"];
 
-fn nvidia_driver_loaded_at(version_path: &Path, prime_opt_out: &str) -> bool {
-	prime_opt_out != "1" && version_path.exists()
-}
-
-fn nvidia_driver_loaded() -> bool {
-	nvidia_driver_loaded_at(
-		Path::new("/sys/module/nvidia/version"),
-		&get_env_var("SHARUN_NO_NVIDIA_EGL_PRIME"),
-	)
-}
-
-fn host_driver_binds(nvidia_loaded: bool) -> Vec<String> {
+fn host_driver_binds() -> Vec<String> {
 	let mut inj = Vec::new();
-	if !nvidia_loaded {
-		return inj;
-	}
 	for dir in HOST_DRIVER_DIRS {
 		inj.push("--ro-bind-try".into());
 		inj.push(dir.into());
@@ -308,15 +292,14 @@ fn process_args_direct(
 	new_args
 }
 
-fn process_bwrap_args_with(
+pub fn process_bwrap_args(
 	exec_args: Vec<String>,
 	appdir: &str,
 	sharun_dir: &str,
 	path: &str,
-	nvidia_loaded: impl FnOnce() -> bool,
 ) -> (Vec<String>, Option<RawFd>) {
 	let injections = build_injections(appdir, sharun_dir, path);
-	let driver_binds = host_driver_binds(nvidia_loaded());
+	let driver_binds = host_driver_binds();
 
 	for (i, arg) in exec_args.iter().enumerate() {
 		if arg == "--args" && i + 1 < exec_args.len() {
@@ -327,15 +310,6 @@ fn process_bwrap_args_with(
 	}
 
 	(process_args_direct(&exec_args, &injections, &driver_binds, appdir), None)
-}
-
-pub fn process_bwrap_args(
-	exec_args: Vec<String>,
-	appdir: &str,
-	sharun_dir: &str,
-	path: &str,
-) -> (Vec<String>, Option<RawFd>) {
-	process_bwrap_args_with(exec_args, appdir, sharun_dir, path, nvidia_driver_loaded)
 }
 
 pub fn find_system_bwrap(search_path: &str, sharun: &Path) -> Option<String> {
@@ -362,13 +336,8 @@ mod tests {
 	}
 
 	#[test]
-	fn no_host_driver_binds_without_nvidia() {
-		assert!(host_driver_binds(false).is_empty());
-	}
-
-	#[test]
 	fn host_driver_binds_are_read_only_identity_binds() {
-		let inj = host_driver_binds(true);
+		let inj = host_driver_binds();
 		assert_eq!(inj.len(), HOST_DRIVER_DIRS.len() * 3);
 		for (chunk, dir) in inj.chunks(3).zip(HOST_DRIVER_DIRS) {
 			assert_eq!(chunk, strs(&["--ro-bind-try", dir, dir]));
@@ -376,20 +345,18 @@ mod tests {
 	}
 
 	#[test]
-	fn nvidia_gate_checks_module_file_and_opt_out() {
-		let dir = std::env::temp_dir().join(format!("sharun-test-nvidia-{}", std::process::id()));
-		std::fs::create_dir_all(&dir).unwrap();
-		let module = dir.join("version");
-		assert!(!nvidia_driver_loaded_at(&module, ""));
-		std::fs::write(&module, "550.0\n").unwrap();
-		assert!(nvidia_driver_loaded_at(&module, ""));
-		assert!(!nvidia_driver_loaded_at(&module, "1"));
-		std::fs::remove_dir_all(&dir).unwrap();
+	fn process_bwrap_args_prepends_driver_binds() {
+		let exec_args = strs(&["--tmpfs", "/tmp", "--", "WPEWebProcess"]);
+		let (out, keep_fd) = process_bwrap_args(exec_args, "/app", "/sharun", "/bin");
+		assert!(keep_fd.is_none());
+		let driver = host_driver_binds();
+		assert_eq!(&out[..driver.len()], &driver[..]);
+		assert_eq!(out.last().unwrap(), "WPEWebProcess");
 	}
 
 	#[test]
 	fn host_driver_binds_go_before_app_args() {
-		let driver = host_driver_binds(true);
+		let driver = host_driver_binds();
 		let app_args = strs(&["--tmpfs", "/tmp", "--ro-bind", "/somewhere", "/usr/lib", "--", "WPEWebProcess"]);
 		let injections = strs(&["--proc", "/proc", "--bind", "/tmp", "/tmp"]);
 		let out = process_args_direct(&app_args, &injections, &driver, "");
@@ -428,7 +395,7 @@ mod tests {
 		writer.write_all(&data).unwrap();
 		drop(writer);
 
-		let driver = host_driver_binds(true);
+		let driver = host_driver_binds();
 		let injections = strs(&["--proc", "/proc", "--bind", "/tmp", "/tmp"]);
 		// A sentinel old fd string so the assertion below can tell the new pipe fd apart.
 		let exec_args = strs(&["--args", "99999"]);
@@ -456,18 +423,5 @@ mod tests {
 			.position(|w| w[0] == "--bind" && w[1] == "/tmp" && w[2] == "/tmp")
 			.unwrap();
 		assert!(tmpfs < bind_tmp, "the /tmp bind must stay after the app's --tmpfs /tmp");
-	}
-
-	#[test]
-	fn gate_controls_driver_binds() {
-		let exec_args = strs(&["--tmpfs", "/tmp", "--", "WPEWebProcess"]);
-		let (with, _) = process_bwrap_args_with(
-			exec_args.clone(), "/app", "/sharun", "/bin", || true,
-		);
-		assert_eq!(&with[..host_driver_binds(true).len()], &host_driver_binds(true)[..]);
-		let (without, _) = process_bwrap_args_with(
-			exec_args, "/app", "/sharun", "/bin", || false,
-		);
-		assert!(without.iter().all(|a| !HOST_DRIVER_DIRS.contains(&a.as_str())));
 	}
 }
