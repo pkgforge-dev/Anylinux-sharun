@@ -165,7 +165,7 @@ static const char *reverse_fix_path(const char *function_name, const char *path,
 // Join base directory (from dirfd or getcwd) with a possibly relative path
 static const char *absolute_from_dirfd(int dirfd, const char *path, char *buffer, size_t buffer_size)
 {
-    if (path == NULL) return path;
+    if (path == NULL || path[0] == '\0') return path;
     if (path[0] == '/') return path; // already absolute
 
     char base[MAX_PATH];
