@@ -836,7 +836,7 @@ static inline const char *pm_fix_path_common(const char *function_name,
                                             size_t new_path_size,
                                             const struct pm_common_config *config)
 {
-    if (path == NULL) return path;
+    if (path == NULL || path[0] == '\0') return path;
     // Never remap the literal current directory
     if (path[0] == '.' && path[1] == '\0') return path;
 

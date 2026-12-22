@@ -38,7 +38,15 @@ else
 	$(CC) $(SOFLAGS) $(CFLAGS) $(LDFLAGS) $< -o $@ $(LDLIBS)
 endif
 
+test: path-mapping.so
+	@set -eu; \
+	work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	$(CC) $(CFLAGS) test-empty-path.c -o "$$work/test-empty-path"; \
+	mkdir "$$work/dest"; printf hello > "$$work/dest/target"; ln -s target "$$work/dest/link"; \
+	lib="$$(pwd)/path-mapping.so"; cd "$$work"; \
+	PATH_MAPPING="$$work:$$work/dest" LD_PRELOAD="$$lib" ./test-empty-path
+
 clean:
 	rm -f $(LIBS) *.o
 
-.PHONY: all clean
+.PHONY: all test clean
