@@ -1,4 +1,14 @@
 
+## [3.12.2](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.12.1...3.12.2) - 2026-12-26
+
+### 🐛 Bug Fixes
+
+- Add freedesktop GL/default/share to XDG_DATA_DIRS ([#79](https://github.com/pkgforge-dev/Anylinux-sharun/pull/79)) - ([bf7123f](https://github.com/pkgforge-dev/Anylinux-sharun/commit/bf7123fe44be4fa30f1c68e3065a2b6b117538cc))
+
+### 📦 Other
+
+- Preserve empty descriptor paths in path mapping ([#75](https://github.com/pkgforge-dev/Anylinux-sharun/pull/75)) - ([5655f9d](https://github.com/pkgforge-dev/Anylinux-sharun/commit/5655f9de40fd950c6881cc343fd3b7585007d659))
+
 ## [3.12.1](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.12.0...3.12.1) - 2026-12-17
 
 ### 🐛 Bug Fixes
