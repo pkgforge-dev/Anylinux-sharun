@@ -5,6 +5,11 @@
  * rebuilds the package itself, then emits a minimal ELF shared object
  * exporting the original icudtNN_dat symbol and Soname.
  *
+ * The shrinking approach and the ICU item keep rules are based on
+ * KuickShare's build/appimage/shrink_icu_data.py:
+ *   https://github.com/the-beper/KuickShare
+ * Credit to the KuickShare project (GPL-3.0) for that work.
+ *
  * Build: cc -O2 -Wall -Wextra -o shrink-icu shrink-icu.c
  * Usage: shrink-icu INPUT_SO OUTPUT_SO [LANG ...]
  *        LANGS="en it nl tr" shrink-icu INPUT_SO OUTPUT_SO
