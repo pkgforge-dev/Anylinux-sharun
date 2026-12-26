@@ -359,6 +359,9 @@ fn set_share_env(sharun_dir: &str, library_path: &str, mesa_share: Option<&str>)
 
 	if share_exists || using_mesa {
 		add_to_env("XDG_DATA_DIRS", "/etc");
+		if let Some(triplet) = multiarch_triplet() {
+			add_to_env("XDG_DATA_DIRS", format!("/usr/lib/{triplet}/GL/default/share"));
+		}
 		add_to_env("XDG_DATA_DIRS", "/run/current-system/sw/share");
 		add_to_env("XDG_DATA_DIRS", "/run/opengl-driver/share");
 		add_to_env("XDG_DATA_DIRS", "/usr/share");
