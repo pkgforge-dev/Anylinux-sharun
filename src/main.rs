@@ -347,6 +347,11 @@ fn main() {
 		library_path += &format!(":{preload_dir}");
 	}
 
+	let ld_library_path_env = get_env_var("LD_LIBRARY_PATH");
+	if !ld_library_path_env.is_empty() {
+		library_path += &format!(":{ld_library_path_env}");
+	}
+
 	let host_library_path = resolve_host_library_path(is_elf32_bin, false);
 	if !host_library_path.is_empty() {
 		library_path += &format!(":{host_library_path}");

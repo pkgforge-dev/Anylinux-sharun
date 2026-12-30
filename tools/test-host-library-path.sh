@@ -185,5 +185,22 @@ reason=
 record 'non-AppRun without SHARUN_HOST_LIBRARY_PATH computes and exports it' \
 	"$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
 
+# 4. LD_LIBRARY_PATH is not part of SHARUN_HOST_LIBRARY_PATH, but still reaches
+#    --library-path, including when a .env sets it after AppRun exported the
+#    host path.
+printf 'LD_LIBRARY_PATH=%s\n' "$hostprobe" > "$app/.env"
+out=$(env -i PATH=/nonexistent HOME="$tmp" "$app/AppRun" 2>"$tmp/err")
+rc=$?
+hp=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_HOST_LIBRARY_PATH=//p')
+reason=
+[ $rc = 0 ] || reason="exit $rc"
+[ "$reason" = "" ] && ! printf '%s\n' "$out" | grep -q '^probe=probe-ok host=host-ok$' && \
+	reason="LD_LIBRARY_PATH from .env did not reach --library-path"
+[ "$reason" = "" ] && has_component "$hp" "$hostprobe" && \
+	reason="LD_LIBRARY_PATH leaked into SHARUN_HOST_LIBRARY_PATH: $hp"
+rm -f "$app/.env"
+record 'LD_LIBRARY_PATH stays separate from SHARUN_HOST_LIBRARY_PATH' \
+	"$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
+
 printf '%s of %s checks failed\n' "$failed" "$total"
 [ "$failed" = 0 ]

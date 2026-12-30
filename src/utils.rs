@@ -585,8 +585,6 @@ fn push_existing_dirs(dirs: &mut Vec<String>, value: &str) {
 }
 
 fn collect_host_library_dirs(dirs: &mut Vec<String>, is_elf32: bool) {
-	push_existing_dirs(dirs, &get_env_var("LD_LIBRARY_PATH"));
-
 	push_existing_dir(dirs, "/etc/libnvidiacurrent");
 
 	push_existing_dir(dirs, "/usr/local/lib");
@@ -620,8 +618,11 @@ fn collect_host_library_dirs(dirs: &mut Vec<String>, is_elf32: bool) {
 /// AppRun passes `force = true` so it always refreshes the exported value from
 /// the current host instead of trusting one inherited from its caller. Other
 /// launches reuse the value AppRun exported and only compute it when it is not
-/// set. `SHARUN_FALLBACK_LIBRARY_PATH` is folded in at the end, where it has
-/// always been appended, and removed from the environment.
+/// set. `LD_LIBRARY_PATH` is deliberately not part of this list; the launch
+/// path appends it to `--library-path` separately so late `.env` and
+/// `AppRun.sh` changes keep working. `SHARUN_FALLBACK_LIBRARY_PATH` is folded
+/// in at the end, where it has always been appended, and removed from the
+/// environment.
 pub fn resolve_host_library_path(is_elf32: bool, force: bool) -> String {
 	let mut dirs = Vec::new();
 	if !force {
