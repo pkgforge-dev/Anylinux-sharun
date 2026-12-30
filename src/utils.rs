@@ -615,7 +615,7 @@ fn collect_host_library_dirs(dirs: &mut Vec<String>, is_elf32: bool) {
 	push_existing_dir(dirs, "/run/current-system/sw/lib");
 }
 
-/// Resolve and export `HOST_LIBRARY_PATH`.
+/// Resolve and export `SHARUN_HOST_LIBRARY_PATH`.
 ///
 /// AppRun passes `force = true` so it always refreshes the exported value from
 /// the current host instead of trusting one inherited from its caller. Other
@@ -625,7 +625,7 @@ fn collect_host_library_dirs(dirs: &mut Vec<String>, is_elf32: bool) {
 pub fn resolve_host_library_path(is_elf32: bool, force: bool) -> String {
 	let mut dirs = Vec::new();
 	if !force {
-		push_existing_dirs(&mut dirs, &get_env_var("HOST_LIBRARY_PATH"));
+		push_existing_dirs(&mut dirs, &get_env_var("SHARUN_HOST_LIBRARY_PATH"));
 	}
 	if dirs.is_empty() {
 		collect_host_library_dirs(&mut dirs, is_elf32);
@@ -636,7 +636,7 @@ pub fn resolve_host_library_path(is_elf32: bool, force: bool) -> String {
 		env::remove_var("SHARUN_FALLBACK_LIBRARY_PATH");
 	}
 	let path = dirs.join(":");
-	env::set_var("HOST_LIBRARY_PATH", &path);
+	env::set_var("SHARUN_HOST_LIBRARY_PATH", &path);
 	path
 }
 

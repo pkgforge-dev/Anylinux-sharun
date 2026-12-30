@@ -1,12 +1,12 @@
 #!/bin/sh
 
-# Checks HOST_LIBRARY_PATH handling:
-#   1. AppRun always overwrites any inherited HOST_LIBRARY_PATH, only exports
+# Checks SHARUN_HOST_LIBRARY_PATH handling:
+#   1. AppRun always overwrites any inherited SHARUN_HOST_LIBRARY_PATH, only exports
 #      existing host directories and folds SHARUN_FALLBACK_LIBRARY_PATH in.
-#   2. A non-AppRun launch reuses HOST_LIBRARY_PATH when it is set and computes
+#   2. A non-AppRun launch reuses SHARUN_HOST_LIBRARY_PATH when it is set and computes
 #      it only when it is missing.
 #   3. --library-path carries the AppDir lib.path entries followed by
-#      HOST_LIBRARY_PATH.
+#      SHARUN_HOST_LIBRARY_PATH.
 #
 #   usage: test-host-library-path.sh <sharun>
 
@@ -48,10 +48,10 @@ const char *probe_msg(void);
 const char *hostprobe_msg(void);
 int main(void)
 {
-	const char *h = getenv("HOST_LIBRARY_PATH");
+	const char *h = getenv("SHARUN_HOST_LIBRARY_PATH");
 	const char *f = getenv("SHARUN_FALLBACK_LIBRARY_PATH");
 	printf("probe=%s host=%s\n", probe_msg(), hostprobe_msg());
-	printf("HOST_LIBRARY_PATH=%s\n", h ? h : "");
+	printf("SHARUN_HOST_LIBRARY_PATH=%s\n", h ? h : "");
 	printf("SHARUN_FALLBACK_LIBRARY_PATH=%s\n", f ? f : "");
 	return 0;
 }
@@ -114,43 +114,43 @@ has_component() {
 	esac
 }
 
-# 1. AppRun overrides an inherited HOST_LIBRARY_PATH, folds in the fallback
+# 1. AppRun overrides an inherited SHARUN_HOST_LIBRARY_PATH, folds in the fallback
 #    path, filters nonexistent directories, and finds both the bundle lib.path
 #    library and the host library through --library-path.
 out=$(env -i PATH=/nonexistent HOME="$tmp" \
-	HOST_LIBRARY_PATH="$inherited:/nonexistent/inherited" \
+	SHARUN_HOST_LIBRARY_PATH="$inherited:/nonexistent/inherited" \
 	SHARUN_FALLBACK_LIBRARY_PATH="$hostprobe:/nonexistent/fallback:$fallback" \
 	"$app/AppRun" 2>"$tmp/err")
 rc=$?
-hp=$(printf '%s\n' "$out" | sed -n 's/^HOST_LIBRARY_PATH=//p')
+hp=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_HOST_LIBRARY_PATH=//p')
 fb=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_FALLBACK_LIBRARY_PATH=//p')
 reason=
 [ $rc = 0 ] || reason="exit $rc"
 [ "$reason" = "" ] && ! printf '%s\n' "$out" | grep -q '^probe=probe-ok host=host-ok$' && \
 	reason="bundle lib.path or host library was not found through --library-path"
 [ "$reason" = "" ] && has_component "$hp" "$inherited" && \
-	reason="inherited HOST_LIBRARY_PATH was not overridden"
+	reason="inherited SHARUN_HOST_LIBRARY_PATH was not overridden"
 [ "$reason" = "" ] && { ! has_component "$hp" "$hostprobe" || ! has_component "$hp" "$fallback"; } && \
-	reason="fallback directories missing from HOST_LIBRARY_PATH: $hp"
+	reason="fallback directories missing from SHARUN_HOST_LIBRARY_PATH: $hp"
 [ "$reason" = "" ] && printf '%s' "$hp" | grep -q '/nonexistent/' && \
-	reason="nonexistent directory kept in HOST_LIBRARY_PATH: $hp"
+	reason="nonexistent directory kept in SHARUN_HOST_LIBRARY_PATH: $hp"
 [ "$reason" = "" ] && ! all_exist "$hp" && \
-	reason="HOST_LIBRARY_PATH contains a directory that does not exist: $hp"
+	reason="SHARUN_HOST_LIBRARY_PATH contains a directory that does not exist: $hp"
 [ "$reason" = "" ] && [ -n "$fb" ] && \
 	reason="SHARUN_FALLBACK_LIBRARY_PATH leaked into the payload"
 [ "$reason" = "" ] && printf '%s' "$hp" | grep -q "$app" && \
-	reason="AppDir path leaked into HOST_LIBRARY_PATH: $hp"
-record 'AppRun overrides HOST_LIBRARY_PATH, filters missing dirs, includes fallback' \
+	reason="AppDir path leaked into SHARUN_HOST_LIBRARY_PATH: $hp"
+record 'AppRun overrides SHARUN_HOST_LIBRARY_PATH, filters missing dirs, includes fallback' \
 	"$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
 
-# 2. A non-AppRun launch reuses a supplied HOST_LIBRARY_PATH, filters missing
+# 2. A non-AppRun launch reuses a supplied SHARUN_HOST_LIBRARY_PATH, filters missing
 #    directories and appends SHARUN_FALLBACK_LIBRARY_PATH at the end.
 out=$(env -i PATH=/nonexistent HOME="$tmp" \
-	HOST_LIBRARY_PATH="$hostprobe:/nonexistent/host" \
+	SHARUN_HOST_LIBRARY_PATH="$hostprobe:/nonexistent/host" \
 	SHARUN_FALLBACK_LIBRARY_PATH="$fallback:/nonexistent/fallback" \
 	"$app/bin/prog" 2>"$tmp/err")
 rc=$?
-hp=$(printf '%s\n' "$out" | sed -n 's/^HOST_LIBRARY_PATH=//p')
+hp=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_HOST_LIBRARY_PATH=//p')
 fb=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_FALLBACK_LIBRARY_PATH=//p')
 reason=
 [ $rc = 0 ] || reason="exit $rc"
@@ -160,29 +160,29 @@ reason=
 	reason="expected $hostprobe:$fallback, got $hp"
 [ "$reason" = "" ] && [ -n "$fb" ] && \
 	reason="SHARUN_FALLBACK_LIBRARY_PATH leaked into the payload"
-record 'non-AppRun reuses HOST_LIBRARY_PATH and appends the fallback path' \
+record 'non-AppRun reuses SHARUN_HOST_LIBRARY_PATH and appends the fallback path' \
 	"$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
 
-# 3. Without HOST_LIBRARY_PATH a non-AppRun launch computes and exports it.
+# 3. Without SHARUN_HOST_LIBRARY_PATH a non-AppRun launch computes and exports it.
 out=$(env -i PATH=/nonexistent HOME="$tmp" \
 	SHARUN_FALLBACK_LIBRARY_PATH="$hostprobe" \
 	"$app/bin/prog" 2>"$tmp/err")
 rc=$?
-hp=$(printf '%s\n' "$out" | sed -n 's/^HOST_LIBRARY_PATH=//p')
+hp=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_HOST_LIBRARY_PATH=//p')
 fb=$(printf '%s\n' "$out" | sed -n 's/^SHARUN_FALLBACK_LIBRARY_PATH=//p')
 reason=
 [ $rc = 0 ] || reason="exit $rc"
 [ "$reason" = "" ] && ! printf '%s\n' "$out" | grep -q '^probe=probe-ok host=host-ok$' && \
 	reason="bundle lib.path or host library was not found through --library-path"
 [ "$reason" = "" ] && ! has_component "$hp" "$hostprobe" && \
-	reason="fallback directory missing from computed HOST_LIBRARY_PATH: $hp"
+	reason="fallback directory missing from computed SHARUN_HOST_LIBRARY_PATH: $hp"
 [ "$reason" = "" ] && ! all_exist "$hp" && \
-	reason="computed HOST_LIBRARY_PATH contains a directory that does not exist: $hp"
+	reason="computed SHARUN_HOST_LIBRARY_PATH contains a directory that does not exist: $hp"
 [ "$reason" = "" ] && [ "$(printf '%s' "$hp" | tr ':' '\n' | grep -c .)" -lt 2 ] && \
-	reason="computed HOST_LIBRARY_PATH has no host directories: $hp"
+	reason="computed SHARUN_HOST_LIBRARY_PATH has no host directories: $hp"
 [ "$reason" = "" ] && [ -n "$fb" ] && \
 	reason="SHARUN_FALLBACK_LIBRARY_PATH leaked into the payload"
-record 'non-AppRun without HOST_LIBRARY_PATH computes and exports it' \
+record 'non-AppRun without SHARUN_HOST_LIBRARY_PATH computes and exports it' \
 	"$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
 
 printf '%s of %s checks failed\n' "$failed" "$total"

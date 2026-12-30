@@ -57,7 +57,7 @@ fn print_usage() {
 	                                traced, which is slow; seccomp mode sets
 	                                no_new_privs, so setuid helpers cannot gain
 	                                privileges)
-	HOST_LIBRARY_PATH              Host library directories exported by AppRun
+	SHARUN_HOST_LIBRARY_PATH              Host library directories exported by AppRun
 	SHARUN_EXTRA_LIBRARY_PATH      Extra library directories with highest priority
 	SHARUN_FALLBACK_LIBRARY_PATH   Fallback library directories with lowest priority
 	SHARUN_MESA_PATH=/path         External mesa install dir (with lib/ and share/)

@@ -175,7 +175,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: sh tools/test-dot-bin.sh "sharun-${{ matrix.arch }}"
 
-      - name: Test HOST_LIBRARY_PATH handling
+      - name: Test SHARUN_HOST_LIBRARY_PATH handling
         if: matrix.arch == 'x86_64'
         run: sh tools/test-host-library-path.sh "sharun-${{ matrix.arch }}"
 

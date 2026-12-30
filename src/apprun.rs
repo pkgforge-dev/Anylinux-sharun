@@ -41,7 +41,7 @@ fn env_or(keys: &[&str], fallback: &str) -> String {
 	fallback.to_string()
 }
 
-/// AppRun always overwrites `HOST_LIBRARY_PATH` with the host directories
+/// AppRun always overwrites `SHARUN_HOST_LIBRARY_PATH` with the host directories
 /// found on this machine. The target payload decides whether the 32-bit or
 /// 64-bit conventional directories apply.
 fn set_host_library_path(sharun_dir: &str, bin_dir: &str, appname: Option<&str>) {
