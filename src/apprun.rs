@@ -7,7 +7,10 @@ use std::{
 	os::unix::process::CommandExt,
 };
 
-use crate::utils::{find_shell, is_file, basename, add_to_env, get_env_var};
+use crate::utils::{
+	find_shell, is_file, basename, add_to_env, get_env_var,
+	find_payload, is_elf32, resolve_host_library_path,
+};
 
 extern "C" {
 	fn getuid() -> u32;
@@ -38,6 +41,25 @@ fn env_or(keys: &[&str], fallback: &str) -> String {
 	fallback.to_string()
 }
 
+/// AppRun always overwrites `HOST_LIBRARY_PATH` with the host directories
+/// found on this machine. The target payload decides whether the 32-bit or
+/// 64-bit conventional directories apply.
+fn set_host_library_path(sharun_dir: &str, bin_dir: &str, appname: Option<&str>) {
+	let is_elf32_target = appname
+		.and_then(|name| {
+			let payload = find_payload(sharun_dir, name)
+				.unwrap_or_else(|| format!("{bin_dir}/{name}"));
+			is_elf32(&payload).ok()
+		})
+		.or_else(|| {
+			env::current_exe().ok().and_then(|path| {
+				is_elf32(&path.to_string_lossy().to_string()).ok()
+			})
+		})
+		.unwrap_or(false);
+	resolve_host_library_path(is_elf32_target, true);
+}
+
 
 pub fn run_as_apprun(
 	sharun_dir: &str,
@@ -62,6 +84,7 @@ pub fn run_as_apprun(
 
 	let apprun_wrapped = Path::new(sharun_dir).join("AppRun.sh");
 	if apprun_wrapped.exists() {
+		set_host_library_path(sharun_dir, bin_dir, None);
 		let shell = find_shell(sharun_dir).unwrap_or_else(|| {
 			eprintln!(
 				"Failed to find a shell for {}",
@@ -107,6 +130,7 @@ pub fn run_as_apprun(
 		exit(1)
 	}
 	let app = &format!("{bin_dir}/{appname}");
+	set_host_library_path(sharun_dir, bin_dir, Some(&appname));
 
 	let err = Command::new(app)
 		.args(exec_args)

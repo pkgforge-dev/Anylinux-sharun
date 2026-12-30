@@ -57,6 +57,7 @@ fn print_usage() {
 	                                traced, which is slow; seccomp mode sets
 	                                no_new_privs, so setuid helpers cannot gain
 	                                privileges)
+	HOST_LIBRARY_PATH              Host library directories exported by AppRun
 	SHARUN_EXTRA_LIBRARY_PATH      Extra library directories with highest priority
 	SHARUN_FALLBACK_LIBRARY_PATH   Fallback library directories with lowest priority
 	SHARUN_MESA_PATH=/path         External mesa install dir (with lib/ and share/)
@@ -346,9 +347,9 @@ fn main() {
 		library_path += &format!(":{preload_dir}");
 	}
 
-	let ld_library_path_env = &get_env_var("LD_LIBRARY_PATH");
-	if !ld_library_path_env.is_empty() {
-		library_path += &format!(":{ld_library_path_env}")
+	let host_library_path = resolve_host_library_path(is_elf32_bin, false);
+	if !host_library_path.is_empty() {
+		library_path += &format!(":{host_library_path}");
 	}
 
 	if let Some(ml) = &mesa_lib {
@@ -361,36 +362,6 @@ fn main() {
 	if !extra_library_path.is_empty() {
 		library_path = format!("{}:{}", extra_library_path, library_path);
 		env::remove_var("SHARUN_EXTRA_LIBRARY_PATH");
-	}
-
-	if Path::new("/etc/libnvidiacurrent").is_dir() {
-		library_path += ":/etc/libnvidiacurrent";
-	}
-
-	library_path += ":/usr/local/lib:/usr/lib:/lib";
-	if is_elf32_bin {
-		library_path += ":/usr/local/lib32:/usr/lib32:/lib32";
-		if let Some(triplet) = multiarch_triplet_32() {
-			library_path += &format!(":/usr/lib/{triplet}")
-		}
-	} else {
-		library_path += ":/usr/local/lib64:/usr/lib64:/lib64";
-		if let Some(triplet) = multiarch_triplet() {
-			library_path += &format!(":/usr/lib/{triplet}")
-		}
-	}
-
-	let cache_library_path = get_ld_cache_dirs("/etc/ld.so.cache");
-	if !cache_library_path.is_empty() {
-		library_path += &format!(":{cache_library_path}");
-	}
-
-	library_path += ":/run/opengl-driver/lib:/run/current-system/sw/lib";
-
-	let fallback_library_path = get_env_var("SHARUN_FALLBACK_LIBRARY_PATH");
-	if !fallback_library_path.is_empty() {
-		library_path = format!("{}:{}", library_path, fallback_library_path);
-		env::remove_var("SHARUN_FALLBACK_LIBRARY_PATH");
 	}
 
 	for var_name in unset_envs {

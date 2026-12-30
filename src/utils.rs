@@ -569,6 +569,77 @@ pub fn get_ld_cache_dirs(cache_file: &str) -> String {
 	out
 }
 
+fn push_existing_dir(dirs: &mut Vec<String>, dir: &str) {
+	if dir.is_empty() || !Path::new(dir).is_dir() {
+		return
+	}
+	if !dirs.iter().any(|existing| existing == dir) {
+		dirs.push(dir.to_string());
+	}
+}
+
+fn push_existing_dirs(dirs: &mut Vec<String>, value: &str) {
+	for dir in value.split(':') {
+		push_existing_dir(dirs, dir);
+	}
+}
+
+fn collect_host_library_dirs(dirs: &mut Vec<String>, is_elf32: bool) {
+	push_existing_dirs(dirs, &get_env_var("LD_LIBRARY_PATH"));
+
+	push_existing_dir(dirs, "/etc/libnvidiacurrent");
+
+	push_existing_dir(dirs, "/usr/local/lib");
+	push_existing_dir(dirs, "/usr/lib");
+	push_existing_dir(dirs, "/lib");
+
+	if is_elf32 {
+		push_existing_dir(dirs, "/usr/local/lib32");
+		push_existing_dir(dirs, "/usr/lib32");
+		push_existing_dir(dirs, "/lib32");
+		if let Some(triplet) = multiarch_triplet_32() {
+			push_existing_dir(dirs, &format!("/usr/lib/{triplet}"));
+		}
+	} else {
+		push_existing_dir(dirs, "/usr/local/lib64");
+		push_existing_dir(dirs, "/usr/lib64");
+		push_existing_dir(dirs, "/lib64");
+		if let Some(triplet) = multiarch_triplet() {
+			push_existing_dir(dirs, &format!("/usr/lib/{triplet}"));
+		}
+	}
+
+	push_existing_dirs(dirs, &get_ld_cache_dirs("/etc/ld.so.cache"));
+
+	push_existing_dir(dirs, "/run/opengl-driver/lib");
+	push_existing_dir(dirs, "/run/current-system/sw/lib");
+}
+
+/// Resolve and export `HOST_LIBRARY_PATH`.
+///
+/// AppRun passes `force = true` so it always refreshes the exported value from
+/// the current host instead of trusting one inherited from its caller. Other
+/// launches reuse the value AppRun exported and only compute it when it is not
+/// set. `SHARUN_FALLBACK_LIBRARY_PATH` is folded in at the end, where it has
+/// always been appended, and removed from the environment.
+pub fn resolve_host_library_path(is_elf32: bool, force: bool) -> String {
+	let mut dirs = Vec::new();
+	if !force {
+		push_existing_dirs(&mut dirs, &get_env_var("HOST_LIBRARY_PATH"));
+	}
+	if dirs.is_empty() {
+		collect_host_library_dirs(&mut dirs, is_elf32);
+	}
+	let fallback = get_env_var("SHARUN_FALLBACK_LIBRARY_PATH");
+	if !fallback.is_empty() {
+		push_existing_dirs(&mut dirs, &fallback);
+		env::remove_var("SHARUN_FALLBACK_LIBRARY_PATH");
+	}
+	let path = dirs.join(":");
+	env::set_var("HOST_LIBRARY_PATH", &path);
+	path
+}
+
 #[cfg(test)]
 mod tests {
 	use super::get_elf;

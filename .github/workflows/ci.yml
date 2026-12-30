@@ -175,6 +175,10 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: sh tools/test-dot-bin.sh "sharun-${{ matrix.arch }}"
 
+      - name: Test HOST_LIBRARY_PATH handling
+        if: matrix.arch == 'x86_64'
+        run: sh tools/test-host-library-path.sh "sharun-${{ matrix.arch }}"
+
       # ppc64 (BE) is ELFv2 but zig's powerpc64-linux-gnu glibc stub is the
       # ELFv1 one (GLIBC_2.3/2.4), which archlinuxpower's glibc does not
       # define. Build a BE copy of zig's ppc64le ELFv2 stub and link the
