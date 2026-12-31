@@ -1,4 +1,10 @@
 
+## [3.13.1](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.13.0...3.13.1) - 2026-12-31
+
+### 🐛 Bug Fixes
+
+- Resolve stat at runtime in exec-intercept - ([c190610](https://github.com/pkgforge-dev/Anylinux-sharun/commit/c19061073f458e341ccf156b26b37870280e9e77))
+
 ## [3.13.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.12.2...3.13.0) - 2026-12-31
 
 ### ⛰️  Features
