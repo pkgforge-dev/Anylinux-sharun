@@ -82,6 +82,11 @@ fn main() {
 
 	let mut exec_args: Vec<String> = env::args().collect();
 
+	// Internal argv[0] passed by anylinux when it intercepts an external exec.
+	// Consume it here so it is not inherited by the target.
+	let target_argv0 = env::var("_SHARUN_TARGET_ARGV0").ok();
+	env::remove_var("_SHARUN_TARGET_ARGV0");
+
 	let sharun = env::current_exe().unwrap_or_else(|err|{
 		eprintln!("Failed to get sharun path: {err}");
 		exit(1)
@@ -443,20 +448,20 @@ fn main() {
 			CString::new("--argv0").unwrap_or_default()
 		]);
 
-		if is_elf32_bin {
-			interpreter_args.push(CString::new(&*bin).unwrap_or_default())
-		} else {
+		let argv0 = if let Some(argv0) = target_argv0.as_deref() {
+			argv0.to_string()
+		} else if is_elf32_bin {
+			bin.clone()
+		} else if is_reexec() {
 			// Re-execs through /proc/self/exe (podman/containers-storage,
 			// runc/crun) set argv[0] to a helper name and expect it back
 			// verbatim; containers/storage compares it exactly. Keep the
 			// canonical path for every normal launch.
-			let argv0 = if is_reexec() {
-				arg0.to_string_lossy().to_string()
-			} else {
-				arg0_path.to_string_lossy().to_string()
-			};
-			interpreter_args.push(CString::new(argv0).unwrap_or_default())
-		}
+			arg0.to_string_lossy().to_string()
+		} else {
+			arg0_path.to_string_lossy().to_string()
+		};
+		interpreter_args.push(CString::new(argv0).unwrap_or_default());
 
 		let preload = read_preload(&sharun_dir, is_elf32_bin);
 		if !preload.is_empty() {
@@ -474,7 +479,12 @@ fn main() {
 
 	if is_static_bin {
 		drop(elf_bytes);
-		let err = Command::new(&bin).args(exec_args).exec();
+		let mut cmd = Command::new(&bin);
+		cmd.args(exec_args);
+		if let Some(argv0) = &target_argv0 {
+			cmd.arg0(argv0);
+		}
+		let err = cmd.exec();
 		eprint!("Failed to exec: {bin}: {err}");
 		exit(1)
 	} else if is_patched_bin || is_elf32_bin {
@@ -496,9 +506,12 @@ fn main() {
 			if !preload.is_empty() {
 				env::set_var("LD_PRELOAD", preload.join(" "));
 			}
-			Command::new(&bin)
-				.args(exec_args)
-				.exec()
+			let mut cmd = Command::new(&bin);
+			cmd.args(exec_args);
+			if let Some(argv0) = &target_argv0 {
+				cmd.arg0(argv0);
+			}
+			cmd.exec()
 		} else {
 			drop(elf_bytes);
 			let interpreter_args: Vec<String> = interpreter_args.iter()

@@ -247,6 +247,11 @@ jobs:
             fi
           done
 
+      # only the x86_64 build runs on the runner
+      - name: Test execve interception with anylinux.so
+        if: matrix.arch == 'x86_64'
+        run: sh tools/test-anylinux-intercept.sh "sharun-${{ matrix.arch }}" lib/anylinux.so
+
       - name: Verify stubs
         run: |
           for so in lib/stubs/out/*.so*; do
