@@ -9,7 +9,7 @@ SOFLAGS  = -shared -fPIC
 LDFLAGS ?=
 LDLIBS   = -ldl
 
-LIBS = anylinux.so gtk-fix-nonsense.so glycin-fix.so path-mapping.so
+LIBS = anylinux.so exec-intercept.so gtk-fix-nonsense.so glycin-fix.so path-mapping.so
 
 all: $(LIBS)
 
