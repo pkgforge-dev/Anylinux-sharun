@@ -29,6 +29,8 @@ This fork is used by the [Anylinux-AppImages](https://github.com/pkgforge-dev/An
 
 - **`TZDIR`**: When `TZDIR` is not set, walks `XDG_DATA_DIRS` and uses the first `zoneinfo` directory containing `UTC` or `Etc/UTC`. An existing `TZDIR` is left untouched. This skips directories that only ship `zone.tab`/`zone1970.tab`.
 
+- **`.env` default expansion**: `${VAR:-default}` is supported in unquoted and double-quoted `.env` values (single-quoted values stay literal) and uses `default` when `VAR` is unset or empty. Variable references inside the default are expanded too, so values like `${XDG_DATA_HOME:-$HOME/.local/share}/MyApp` work.
+
 - **Bun workaround**: Detects Bun binaries and uses alternative execution paths so they run correctly via temp dynamic linker in `/tmp`. (These break when executed with the dynamic linker directly).
 
 - **`sharun-preload` dir**: Every library found in `$SHARUN_DIR/lib/sharun-preload/` (or `lib32/sharun-preload/` for 32-bit binaries) is preloaded automatically, no `.preload` file needed. The classic `.preload` file method keeps working and its entries are resolved by name, so it can also reference libraries that live inside `sharun-preload/`. Files that are not `*.so` are ignored, and `path-mapping.so` is only preloaded when `PATH_MAPPING` is set, which allows shipping the library unconditionally.
