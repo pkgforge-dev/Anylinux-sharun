@@ -128,6 +128,20 @@ static int has_file_capabilities(const char *path) {
 	return errno != ENODATA;
 }
 
+/* Resolve stat at runtime: ppc64 (BE) glibc can expose it unversioned, which
+ * the helper library symbol-floor check rejects as a non-libc reference. */
+static int path_stat(const char *path, struct stat *st) {
+	typedef int (*stat_func_t)(const char *, struct stat *);
+	static stat_func_t real_stat;
+	if (!real_stat)
+		real_stat = (stat_func_t)dlsym(RTLD_NEXT, "stat");
+	if (!real_stat) {
+		errno = ENOSYS;
+		return -1;
+	}
+	return real_stat(path, st);
+}
+
 static int is_dynamic_elf64(const char *path) {
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) return 0;
@@ -186,7 +200,7 @@ static int should_intercept_target(const char *target) {
 		return 0;
 
 	struct stat st;
-	if (stat(target, &st) != 0 || !S_ISREG(st.st_mode))
+	if (path_stat(target, &st) != 0 || !S_ISREG(st.st_mode))
 		return 0;
 	if ((st.st_mode & (S_ISUID | S_ISGID)) != 0)
 		return 0;
@@ -220,7 +234,7 @@ static char *find_in_path(const char *filename) {
 		struct stat st;
 		if (n > 0 && (size_t)n < sizeof candidate &&
 		    access(candidate, X_OK) == 0 &&
-		    stat(candidate, &st) == 0 && S_ISREG(st.st_mode)) {
+		    path_stat(candidate, &st) == 0 && S_ISREG(st.st_mode)) {
 			char *resolved = realpath(candidate, NULL);
 			if (resolved)
 				return resolved;
