@@ -1,4 +1,10 @@
 
+## [3.14.1](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.14.0...3.14.1) - 2026-12-31
+
+### 🐛 Bug Fixes
+
+- Floor SIGSTKSZ for exec-intercept preload chains ([#88](https://github.com/pkgforge-dev/Anylinux-sharun/pull/88)) - ([fe5c951](https://github.com/pkgforge-dev/Anylinux-sharun/commit/fe5c95105aaeee3e96c285a4c712509cc7b07f0e))
+
 ## [3.14.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.13.1...3.14.0) - 2026-12-31
 
 ### ⛰️  Features
