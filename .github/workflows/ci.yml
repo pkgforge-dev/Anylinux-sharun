@@ -247,6 +247,11 @@ jobs:
             fi
           done
 
+      # only the x86_64 build runs on the runner
+      - name: Test exec interception helper
+        if: matrix.arch == 'x86_64'
+        run: sh tools/test-anylinux-intercept.sh "sharun-${{ matrix.arch }}" lib/exec-intercept.so
+
       - name: Verify stubs
         run: |
           for so in lib/stubs/out/*.so*; do
@@ -265,8 +270,9 @@ jobs:
 
       # Single tar with sharun + the libs so consumers (quick-sharun) can
       # grab everything in one download without building on the host.
-      # Flat layout is kept for the helper libs, the only exception is the
-      # stubs/ directory, which holds the dummy libsystemd and libsndfile.
+      # Flat layout is kept for the helper libs; stubs/ holds the dummy
+      # libsystemd and libsndfile, extras/ holds opt-in helpers that are not
+      # automatically preloaded.
       # Files inside carry no arch, the tar name already has it.
       #
       # dash is BSD-3-Clause, which asks for the notice to travel with binary
@@ -279,13 +285,14 @@ jobs:
           cp "dash-${{ matrix.arch }}" pkg/dash
           cp licenses/dash-COPYING pkg/dash-COPYING
           cp lib/*.so pkg/
-          mkdir -p pkg/stubs
+          mkdir -p pkg/extras pkg/stubs
+          mv pkg/exec-intercept.so pkg/extras/
           cp lib/stubs/out/*.so* pkg/stubs/
           tar_name="sharun+helper-libs-${{ matrix.arch }}.tar"
           ( cd pkg && tar -cf "../$tar_name" -- * )
           rm -rf pkg
-          if tar -tf "$tar_name" | grep -v '^stubs/' | grep -q '/'; then
-            echo "ERROR: tar contains nested paths outside stubs/" >&2
+          if tar -tf "$tar_name" | grep -v -e '^stubs/' -e '^extras/' | grep -q '/'; then
+            echo "ERROR: tar contains nested paths outside stubs/ and extras/" >&2
             exit 1
           fi
           tar -tvf "$tar_name"
