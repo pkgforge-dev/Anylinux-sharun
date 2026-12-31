@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "sharun"
-version = "3.13.1"
+version = "3.14.0"
 dependencies = [
  "goblin",
  "nix 0.31.4",
