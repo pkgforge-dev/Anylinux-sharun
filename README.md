@@ -29,7 +29,7 @@ This fork is used by the [Anylinux-AppImages](https://github.com/pkgforge-dev/An
 
 - **`TZDIR`**: When `TZDIR` is not set, walks `XDG_DATA_DIRS` and uses the first `zoneinfo` directory containing `UTC` or `Etc/UTC`. An existing `TZDIR` is left untouched. This skips directories that only ship `zone.tab`/`zone1970.tab`.
 
-- **`.env` default expansion**: `${VAR:-default}` is supported in `.env` values and uses `default` when `VAR` is unset or empty. Variable references inside the default are expanded too, so values like `${XDG_DATA_HOME:-$HOME/.local/share}/MyApp` work.
+- **`.env` default expansion**: `${VAR:-default}` is supported in unquoted and double-quoted `.env` values (single-quoted values stay literal) and uses `default` when `VAR` is unset or empty. Variable references inside the default are expanded too, so values like `${XDG_DATA_HOME:-$HOME/.local/share}/MyApp` work.
 
 - **Bun workaround**: Detects Bun binaries and uses alternative execution paths so they run correctly via temp dynamic linker in `/tmp`. (These break when executed with the dynamic linker directly).
 

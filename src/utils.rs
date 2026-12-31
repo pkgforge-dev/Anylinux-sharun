@@ -366,6 +366,8 @@ pub fn add_to_env<K: AsRef<OsStr>, V: AsRef<OsStr>>(key: K, val: V) {
 	}
 }
 
+const MAX_EXPAND_DEPTH: usize = 32;
+
 fn find_matching_brace(s: &str) -> Option<usize> {
 	let bytes = s.as_bytes();
 	let mut depth = 1usize;
@@ -387,21 +389,63 @@ fn find_matching_brace(s: &str) -> Option<usize> {
 	None
 }
 
-fn expand_braced(expr: &str) -> String {
-	if let Some(pos) = expr.find(":-") {
+fn is_var_name(name: &str) -> bool {
+	let mut chars = name.chars();
+	match chars.next() {
+		Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+		_ => return false,
+	}
+	chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn find_default_operator(expr: &str) -> Option<usize> {
+	let bytes = expr.as_bytes();
+	let mut depth = 0usize;
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+			depth += 1;
+			i += 2;
+			continue
+		}
+		if bytes[i] == b'}' {
+			if depth > 0 {
+				depth -= 1;
+			}
+			i += 1;
+			continue
+		}
+		if depth == 0 && bytes[i] == b':' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+			return Some(i)
+		}
+		i += 1;
+	}
+	None
+}
+
+fn expand_braced(expr: &str, depth: usize) -> String {
+	// Preserve exact lookups for unusual variable names that were valid before
+	// `${VAR:-default}` support existed.
+	if let Ok(value) = env::var(expr) {
+		return value
+	}
+	if let Some(pos) = find_default_operator(expr) {
 		let name = &expr[..pos];
-		if !name.is_empty() {
+		if is_var_name(name) {
 			let default = &expr[pos + 2..];
 			return match env::var(name) {
 				Ok(value) if !value.is_empty() => value,
-				_ => expand_vars(default),
+				_ => expand_vars_inner(default, depth + 1),
 			}
 		}
 	}
-	env::var(expr).unwrap_or_else(|_| format!("${{{expr}}}"))
+	format!("${{{expr}}}")
 }
 
-pub fn expand_vars(val: &str) -> String {
+fn expand_vars_inner(val: &str, depth: usize) -> String {
+	if depth > MAX_EXPAND_DEPTH {
+		return val.to_string()
+	}
 	let mut out = String::new();
 	let mut rest = val;
 	while let Some(start) = rest.find('$') {
@@ -409,10 +453,15 @@ pub fn expand_vars(val: &str) -> String {
 		rest = &rest[start + 1..];
 		if let Some(stripped) = rest.strip_prefix('{') {
 			if let Some(end) = find_matching_brace(stripped) {
-				out.push_str(&expand_braced(&stripped[..end]));
+				out.push_str(&expand_braced(&stripped[..end], depth));
 				rest = &stripped[end + 1..];
 				continue
 			}
+			// Preserve malformed expansions instead of expanding inside them.
+			out.push('$');
+			out.push_str(rest);
+			rest = "";
+			break
 		} else {
 			let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
 			if end > 0 {
@@ -426,6 +475,10 @@ pub fn expand_vars(val: &str) -> String {
 	}
 	out.push_str(rest);
 	out
+}
+
+pub fn expand_vars(val: &str) -> String {
+	expand_vars_inner(val, 0)
 }
 
 pub fn read_dotenv(dotenv_dir: &str) -> Vec<String> {
@@ -605,8 +658,43 @@ pub fn get_ld_cache_dirs(cache_file: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use std::env;
-	use super::{expand_vars, get_elf};
+	use std::{
+		env,
+		ffi::OsString,
+		sync::Mutex,
+	};
+	use super::{expand_vars, get_elf, read_dotenv};
+
+	static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+	struct EnvGuard {
+		key: &'static str,
+		old: Option<OsString>,
+	}
+
+	impl EnvGuard {
+		fn set(key: &'static str, value: &str) -> Self {
+			let old = env::var_os(key);
+			env::set_var(key, value);
+			Self { key, old }
+		}
+
+		fn unset(key: &'static str) -> Self {
+			let old = env::var_os(key);
+			env::remove_var(key);
+			Self { key, old }
+		}
+	}
+
+	impl Drop for EnvGuard {
+		fn drop(&mut self) {
+			if let Some(old) = &self.old {
+				env::set_var(self.key, old);
+			} else {
+				env::remove_var(self.key);
+			}
+		}
+	}
 
 	// minimal ELF64 file, a two entry section table sits at the end and
 	// e_shoff/e_shnum are written in the requested endianness, get_elf
@@ -650,16 +738,36 @@ mod tests {
 
 	#[test]
 	fn expand_vars_defaults() {
+		let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 		let name = "SHARUN_TEST_EXPAND_VAR";
 		let fallback = "SHARUN_TEST_EXPAND_FALLBACK";
-		env::remove_var(name);
-		env::set_var(fallback, "/tmp/fallback");
+		let unset = "SHARUN_TEST_EXPAND_UNSET";
+		let _name = EnvGuard::unset(name);
+		let _fallback = EnvGuard::set(fallback, "/tmp/fallback");
+		let _unset = EnvGuard::unset(unset);
 
 		assert_eq!(expand_vars(&format!("${{{name}:-${{{fallback}}}/app}}")),
 			"/tmp/fallback/app");
 		assert_eq!(expand_vars(&format!("${{{name}:-${fallback}/app}}")),
 			"/tmp/fallback/app");
+		assert_eq!(expand_vars(&format!("${{{name}:-/literal}}")), "/literal");
+		assert_eq!(expand_vars(&format!("${{{name}:-}}")), "");
+		assert_eq!(expand_vars(&format!("${{{name}:-a:-b}}")), "a:-b");
 		assert_eq!(expand_vars(&format!("${{{name}}}")), format!("${{{name}}}"));
+		assert_eq!(expand_vars(&format!("${{{name}:-${{{unset}:-${{{fallback}}}/nested}}}}")),
+			"/tmp/fallback/nested");
+
+		let malformed = ["${outer${", fallback, "}"].concat();
+		assert_eq!(expand_vars(&malformed), malformed);
+		let weird = ["${A${", fallback, ":-c}}"].concat();
+		assert_eq!(expand_vars(&weird), weird);
+		assert_eq!(expand_vars("${foo bar:-default}"), "${foo bar:-default}");
+
+		let _odd = EnvGuard::set("SHARUN_TEST_EXPAND:-ODD", "/exact");
+		assert_eq!(expand_vars("${SHARUN_TEST_EXPAND:-ODD}"), "/exact");
+		env::set_var(name, "/literal$HOME");
+		assert_eq!(expand_vars(&format!("${{{name}:-/fallback}}")),
+			"/literal$HOME");
 
 		env::set_var(name, "");
 		assert_eq!(expand_vars(&format!("${{{name}:-${{{fallback}}}/app}}")),
@@ -669,8 +777,48 @@ mod tests {
 		assert_eq!(expand_vars(&format!("${{{name}:-${{{fallback}}}/app}}")),
 			"/custom");
 		assert_eq!(expand_vars(&format!("${{{fallback}}}")), "/tmp/fallback");
-		env::remove_var(name);
-		env::remove_var(fallback);
+
+		env::set_var(name, "");
+		let mut deep = String::from("end");
+		for _ in 0..64 {
+			deep = format!("${{{name}:-{deep}}}");
+		}
+		let expanded = expand_vars(&deep);
+		assert!(expanded.contains("end"));
+		assert!(expanded.contains("${"));
+	}
+
+	#[test]
+	fn read_dotenv_default_expansion() {
+		let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		let dir = std::env::temp_dir()
+			.join(format!("sharun-test-dotenv-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = "SHARUN_TEST_DOTENV_PATH";
+		let single = "SHARUN_TEST_DOTENV_SINGLE";
+		let exported = "SHARUN_TEST_DOTENV_EXPORTED";
+		let missing = "SHARUN_TEST_DOTENV_MISSING";
+		let _base = EnvGuard::unset("SHARUN_TEST_DOTENV_BASE");
+		let _path = EnvGuard::unset(path);
+		let _single = EnvGuard::unset(single);
+		let _exported = EnvGuard::unset(exported);
+		let _missing = EnvGuard::unset(missing);
+		let _fallback = EnvGuard::set("SHARUN_TEST_DOTENV_FALLBACK", "/tmp/fallback");
+
+		let dotenv = r#"SHARUN_TEST_DOTENV_BASE=/base
+SHARUN_TEST_DOTENV_PATH="${SHARUN_TEST_DOTENV_MISSING:-$SHARUN_TEST_DOTENV_FALLBACK}/app"
+SHARUN_TEST_DOTENV_SINGLE='${SHARUN_TEST_DOTENV_MISSING:-literal}'
+export SHARUN_TEST_DOTENV_EXPORTED=${SHARUN_TEST_DOTENV_BASE:-/wrong}
+"#;
+		std::fs::write(dir.join(".env"), dotenv).unwrap();
+		let unsets = read_dotenv(dir.to_str().unwrap());
+		assert!(unsets.is_empty());
+		assert_eq!(env::var(path).unwrap(), "/tmp/fallback/app");
+		assert_eq!(env::var(single).unwrap(),
+			"${SHARUN_TEST_DOTENV_MISSING:-literal}");
+		assert_eq!(env::var(exported).unwrap(), "/base");
+		let _ = std::fs::remove_file(dir.join(".env"));
+		let _ = std::fs::remove_dir(dir);
 	}
 }
 
