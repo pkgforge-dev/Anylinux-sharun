@@ -34,8 +34,8 @@ if ! command -v ldd >/dev/null 2>&1; then
 	exit 1
 fi
 
-tmp=$(mktemp -d)
-tmp=$(cd "$tmp" && pwd -P)
+tmp=$(mktemp -d) || exit 1
+tmp=$(cd "$tmp" && pwd -P) || exit 1
 trap 'rm -rf "$tmp"' EXIT INT TERM
 app=$tmp/AppDir
 ext=$tmp/external
@@ -77,18 +77,6 @@ static void print_libc(void)
 	fclose(maps);
 }
 
-static int environ_has_marker(void)
-{
-	int fd = open("/proc/self/environ", O_RDONLY);
-	char buf[65536];
-	if (fd < 0) return -1;
-	ssize_t n = read(fd, buf, sizeof buf);
-	close(fd);
-	if (n < 0) return -1;
-	const char *needle = "_SHARUN_TARGET_EXE=";
-	return memmem(buf, (size_t)n, needle, strlen(needle)) != NULL;
-}
-
 int main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "selfexec") == 0) {
@@ -113,11 +101,6 @@ int main(int argc, char **argv)
 	printf("execfn=%s\n", execfn ? (char *)execfn : "");
 	printf("argv0=%s\n", argv[0]);
 	printf("arg1=%s\n", argc > 1 ? argv[1] : "");
-	printf("marker=%s\n",
-	       getenv("_SHARUN_TARGET_EXE") ? "set" : "unset");
-	int leaked = environ_has_marker();
-	printf("environ_marker=%s\n",
-	       leaked < 0 ? "unknown" : leaked ? "leaked" : "clean");
 	print_libc();
 	return 0;
 }
@@ -140,6 +123,7 @@ int main(int argc, char **argv)
 	const char *arg = strcmp(mode, "spawn-selfexec") == 0 ? "selfexec" : "hello";
 	pid_t pid;
 	char *args[] = { (char *)child, (char *)arg, NULL };
+	char *custom_env[] = { (char *)"HOME=/tmp", (char *)"FOO=bar", NULL };
 	int status = 0;
 
 	if (strcmp(mode, "spawn") == 0 || strcmp(mode, "spawn-selfexec") == 0) {
@@ -148,12 +132,20 @@ int main(int argc, char **argv)
 	} else if (strcmp(mode, "spawnp") == 0) {
 		int rc = posix_spawnp(&pid, child, NULL, NULL, args, environ);
 		if (rc != 0) return 2;
+	} else if (strcmp(mode, "spawn-env") == 0) {
+		int rc = posix_spawn(&pid, child, NULL, NULL, args, custom_env);
+		if (rc != 0) return 2;
+	} else if (strcmp(mode, "spawn-null") == 0) {
+		int rc = posix_spawn(&pid, child, NULL, NULL, args, NULL);
+		if (rc != 0) return 2;
 	} else {
 		pid = fork();
 		if (pid < 0) return 2;
 		if (pid == 0) {
 			if (strcmp(mode, "execve") == 0)
 				execve(child, args, environ);
+			else if (strcmp(mode, "execle-env") == 0)
+				execle(child, child, arg, NULL, custom_env);
 			else
 				execvp(child, args);
 			_exit(2);
@@ -255,10 +247,6 @@ run_case() {
 		reason="argv[0] wrong: $out"
 	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "arg1=$expect_arg" && \
 		reason="argument lost: $out"
-	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "marker=unset" && \
-		reason="target marker leaked: $out"
-	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "environ_marker=clean" && \
-		reason="target marker visible in /proc/self/environ: $out"
 	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -q "^libc=$app/lib/" && \
 		reason="target did not use AppImage libraries: $out"
 	check "$description" "$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
@@ -266,8 +254,11 @@ run_case() {
 
 run_case 'posix_spawn absolute path is intercepted' spawn "$ext/child" hello
 run_case 'posix_spawnp searches PATH and intercepts' spawnp child hello
+run_case 'posix_spawn with custom env is intercepted' spawn-env "$ext/child" hello
+run_case 'posix_spawn with NULL env is intercepted' spawn-null "$ext/child" hello
 run_case 'execve absolute path is intercepted' execve "$ext/child" hello
 run_case 'execve relative path is intercepted' execve child hello "$ext"
+run_case 'execle with custom env is intercepted' execle-env "$ext/child" hello
 run_case 'execvp searches PATH and intercepts' execvp child hello
 run_case 'fortified readlink calls are intercepted' spawn "$ext/child-fortified" hello
 run_case 'execve /proc/self/exe re-execs the target' spawn-selfexec "$ext/child" selfexec-done
@@ -298,10 +289,6 @@ check_not_intercepted() {
 		reason="AT_EXECFN wrong: $out"
 	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "argv0=$child" && \
 		reason="argv[0] wrong: $out"
-	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "marker=unset" && \
-		reason="marker set without interception: $out"
-	[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "environ_marker=clean" && \
-		reason="marker visible in clean environment: $out"
 	[ -z "$reason" ] && printf '%s\n' "$out" | grep -q "^libc=$app/lib/" && \
 		reason="non-intercepted target still used AppImage libraries: $out"
 	check "$description" "$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
@@ -314,22 +301,24 @@ check_not_intercepted 'target inside APPDIR is not intercepted' \
 check_not_intercepted 'unset ANYLINUX_INTERCEPT_EXECVE_PATHS does not intercept' \
 	"" child spawnp
 
-# With the feature disabled, internal markers must be ignored and left alone.
+# With the feature disabled, forged target variables must not spoof anything.
 out=$(env -i PATH="$ext:/usr/bin:/bin" HOME="$tmp" \
-	_SHARUN_TARGET_EXE=/fake/path _SHARUN_TARGET_ARGV0=CUSTOM \
-	"$app/AppRun" spawn "$ext/child" 2>"$tmp/err")
+	SHARUN_BIN_NAME="$ext/child" _SHARUN_TARGET_EXE=/fake/path \
+	LD_PRELOAD="$helper" "$ext/child" hello 2>"$tmp/err")
 rc=$?
 reason=
-[ $rc = 0 ] || reason="parent exited $rc: $(cat "$tmp/err")"
+[ $rc = 0 ] || reason="child exited $rc: $(cat "$tmp/err")"
 [ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "exe=$ext/child" && \
-	reason="feature-disabled marker changed readlink: $out"
+	reason="feature-disabled helper spoofed readlink: $out"
 [ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "execfn=$ext/child" && \
-	reason="feature-disabled marker changed AT_EXECFN: $out"
+	reason="feature-disabled helper spoofed AT_EXECFN: $out"
 [ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "argv0=$ext/child" && \
-	reason="feature-disabled marker changed argv[0]: $out"
-[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "marker=set" && \
-	reason="feature-disabled process removed marker: $out"
-check 'feature-disabled process ignores internal markers' \
+	reason="feature-disabled helper changed argv[0]: $out"
+[ -z "$reason" ] && ! printf '%s\n' "$out" | grep -Fqx "arg1=hello" && \
+	reason="argument lost: $out"
+[ -z "$reason" ] && printf '%s\n' "$out" | grep -q "^libc=$app/lib/" && \
+	reason="feature-disabled helper used AppImage libraries: $out"
+check 'feature-disabled helper ignores forged target variables' \
 	"$([ -z "$reason" ] && echo 0 || echo 1)" "$reason"
 
 printf '%s of %s checks failed\n' "$failed" "$total"
