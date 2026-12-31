@@ -1,4 +1,10 @@
 
+## [3.14.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.13.1...3.14.0) - 2026-12-31
+
+### ⛰️  Features
+
+- Support `${VAR:-default}` in .env expansion ([#86](https://github.com/pkgforge-dev/Anylinux-sharun/pull/86)) - ([5367e70](https://github.com/pkgforge-dev/Anylinux-sharun/commit/5367e7096bf13cf1496ad10c49f4592e1742532e))
+
 ## [3.13.1](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.13.0...3.13.1) - 2026-12-31
 
 ### 🐛 Bug Fixes
