@@ -1,4 +1,10 @@
 
+## [3.13.0](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.12.2...3.13.0) - 2026-12-31
+
+### ⛰️  Features
+
+- Add optional exec-intercept preload helper - ([f0f2162](https://github.com/pkgforge-dev/Anylinux-sharun/commit/f0f21627995d53fd1f8247cdbdb82a6ebd6e3e19))
+
 ## [3.12.2](https://github.com/pkgforge-dev/Anylinux-sharun/compare/3.12.1...3.12.2) - 2026-12-26
 
 ### 🐛 Bug Fixes
