@@ -79,6 +79,19 @@ typedef ssize_t (*readlinkat_chk_func_t)(int, const char *, char *, size_t, size
 #define TARGET_ARGV0_PREFIX TARGET_ARGV0_ENV "="
 #define TARGET_ARGV0_PREFIX_LEN (sizeof(TARGET_ARGV0_PREFIX) - 1)
 
+#define INTERCEPT_PATHS_ENV "ANYLINUX_INTERCEPT_EXECVE_PATHS"
+#define INTERCEPT_PATHS_PREFIX INTERCEPT_PATHS_ENV "="
+#define INTERCEPT_PATHS_PREFIX_LEN (sizeof(INTERCEPT_PATHS_PREFIX) - 1)
+
+extern char **environ;
+
+static const char *intercept_exec_paths(void) {
+	const char *paths = getenv(INTERCEPT_PATHS_ENV);
+	return (paths && *paths) ? paths : NULL;
+}
+
+static int is_internal_env_entry(const char *entry);
+
 // print to stderr when ANYLINUX_LIB_DEBUG=1
 static int appimage_exec_debug_enabled(void) {
 	const char *v = getenv("ANYLINUX_LIB_DEBUG");
@@ -113,6 +126,23 @@ static char saved_path[PATH_MAX] = "";
 static char saved_sharun_dir[PATH_MAX] = "";
 static char target_exe[PATH_MAX] = "";
 
+static readlink_func_t real_readlink;
+static readlinkat_func_t real_readlinkat;
+static readlink_chk_func_t real_readlink_chk;
+static readlinkat_chk_func_t real_readlinkat_chk;
+
+__attribute__((constructor(101)))
+static void resolve_readlink_functions(void) {
+	real_readlink = (readlink_func_t)dlsym(RTLD_NEXT, "readlink");
+	real_readlinkat = (readlinkat_func_t)dlsym(RTLD_NEXT, "readlinkat");
+	real_readlink_chk = (readlink_chk_func_t)dlsym(RTLD_NEXT, "__readlink_chk");
+	real_readlinkat_chk = (readlinkat_chk_func_t)dlsym(RTLD_NEXT, "__readlinkat_chk");
+}
+
+static void erase_env_entry(char *entry) {
+	if (entry) memset(entry, 0, strlen(entry));
+}
+
 // Capture values at load time, before the app can modify or clear environ.
 __attribute__((constructor))
 static void capture_process_environment(void) {
@@ -120,15 +150,19 @@ static void capture_process_environment(void) {
 	if (a) {
 		strncpy(saved_appdir, a, sizeof(saved_appdir) - 1);
 		saved_appdir[sizeof(saved_appdir) - 1] = '\0';
-		if (!realpath(a, saved_appdir_real)) {
-			strncpy(saved_appdir_real, a, sizeof(saved_appdir_real) - 1);
-			saved_appdir_real[sizeof(saved_appdir_real) - 1] = '\0';
-		}
 	}
 	const char *p = getenv("PATH");
 	if (p) {
 		strncpy(saved_path, p, sizeof(saved_path) - 1);
 		saved_path[sizeof(saved_path) - 1] = '\0';
+	}
+
+	if (!intercept_exec_paths())
+		return;
+
+	if (a && *a && !realpath(a, saved_appdir_real)) {
+		strncpy(saved_appdir_real, a, sizeof(saved_appdir_real) - 1);
+		saved_appdir_real[sizeof(saved_appdir_real) - 1] = '\0';
 	}
 	const char *s = getenv("SHARUN_DIR");
 	if (!s || !*s)
@@ -139,8 +173,16 @@ static void capture_process_environment(void) {
 		saved_sharun_dir[sizeof(saved_sharun_dir) - 1] = '\0';
 	}
 
-	// The target identity is only needed once; remove the markers from the
-	// environment so they cannot leak into children or be changed later.
+	// The target identity is only needed once; capture it and remove the
+	// markers so they cannot leak into children or be changed later.
+	char *target_entry = NULL;
+	char *argv0_entry = NULL;
+	for (char **entry = environ; entry && *entry; entry++) {
+		if (strncmp(*entry, TARGET_EXE_PREFIX, TARGET_EXE_PREFIX_LEN) == 0)
+			target_entry = *entry;
+		else if (strncmp(*entry, TARGET_ARGV0_PREFIX, TARGET_ARGV0_PREFIX_LEN) == 0)
+			argv0_entry = *entry;
+	}
 	const char *target = getenv(TARGET_EXE_ENV);
 	if (target && *target) {
 		strncpy(target_exe, target, sizeof(target_exe) - 1);
@@ -148,6 +190,9 @@ static void capture_process_environment(void) {
 	}
 	unsetenv(TARGET_EXE_ENV);
 	unsetenv(TARGET_ARGV0_ENV);
+	// Also clear the original strings so /proc/self/environ does not expose them.
+	erase_env_entry(target_entry);
+	erase_env_entry(argv0_entry);
 }
 
 // Fix host locale issues; mirrors the locale-check logic previously in AppRun-generic
@@ -395,20 +440,37 @@ static char *make_env_entry(const char *prefix, size_t prefix_len, const char *v
 	return entry;
 }
 
-/* Copy env and set the internal identity markers for an intercepted target.
- * env may be NULL (an explicitly empty environment). */
+static int append_env_entry(char **env, size_t *index,
+                            const char *prefix, size_t prefix_len,
+                            const char *value) {
+	char *entry = make_env_entry(prefix, prefix_len, value);
+	if (!entry) return 0;
+	env[(*index)++] = entry;
+	return 1;
+}
+
+/* Copy env and set the internal markers for an intercepted target. Keep the
+ * interception paths and APPDIR available to anylinux in the target even when
+ * the caller supplied a custom environment. env may be NULL. */
 static char **create_redirect_env(char *const *env, const char *target,
                                   const char *argv0) {
 	size_t count = 0;
 	if (env) {
 		while (env[count]) count++;
 	}
-	char **copy = calloc(count + 3, sizeof(char*));
+	char **copy = calloc(count + 5, sizeof(char*));
 	if (!copy) return NULL;
 	size_t j = 0;
+	int has_intercept_paths = 0;
+	int has_appdir = 0;
 	for (size_t i = 0; env && env[i]; i++) {
 		if (is_internal_env_entry(env[i]))
 			continue;
+		if (strncmp(env[i], INTERCEPT_PATHS_PREFIX,
+		            INTERCEPT_PATHS_PREFIX_LEN) == 0)
+			has_intercept_paths = 1;
+		else if (strncmp(env[i], "APPDIR=", 7) == 0)
+			has_appdir = 1;
 		copy[j] = strdup(env[i]);
 		if (!copy[j]) {
 			env_free(copy);
@@ -416,21 +478,27 @@ static char **create_redirect_env(char *const *env, const char *target,
 		}
 		j++;
 	}
-	char *target_entry = make_env_entry(TARGET_EXE_PREFIX,
-	                                    TARGET_EXE_PREFIX_LEN, target);
-	if (!target_entry) {
+	const char *paths = intercept_exec_paths();
+	if (!has_intercept_paths && paths &&
+	    !append_env_entry(copy, &j, INTERCEPT_PATHS_PREFIX,
+	                      INTERCEPT_PATHS_PREFIX_LEN, paths)) {
 		env_free(copy);
 		return NULL;
 	}
-	copy[j++] = target_entry;
-	if (argv0) {
-		char *argv0_entry = make_env_entry(TARGET_ARGV0_PREFIX,
-		                                   TARGET_ARGV0_PREFIX_LEN, argv0);
-		if (!argv0_entry) {
-			env_free(copy);
-			return NULL;
-		}
-		copy[j++] = argv0_entry;
+	if (!has_appdir && saved_appdir[0] &&
+	    !append_env_entry(copy, &j, "APPDIR=", 7, saved_appdir)) {
+		env_free(copy);
+		return NULL;
+	}
+	if (!append_env_entry(copy, &j, TARGET_EXE_PREFIX,
+	                      TARGET_EXE_PREFIX_LEN, target)) {
+		env_free(copy);
+		return NULL;
+	}
+	if (argv0 && !append_env_entry(copy, &j, TARGET_ARGV0_PREFIX,
+	                               TARGET_ARGV0_PREFIX_LEN, argv0)) {
+		env_free(copy);
+		return NULL;
 	}
 	copy[j] = NULL;
 	return copy;
@@ -512,17 +580,17 @@ static int is_external_process(const char *filename) {
 		return 0;
 	}
 
-	int external = !path_is_under(filename, appdir);
+	size_t appdir_len = strlen(appdir);
+	while (appdir_len > 1 && appdir[appdir_len - 1] == '/')
+		appdir_len--;
+
+	int external = strncmp(filename, appdir, appdir_len) != 0 ||
+	               (filename[appdir_len] != '\0' && filename[appdir_len] != '/');
 	DEBUG_PRINT("Process '%s' is %s (APPDIR=%s)\n", filename, external ? "EXTERNAL" : "INTERNAL", appdir);
 	return external;
 }
 
 /* ─────────────────── intercept external execs ─────────────────── */
-
-static const char *intercept_exec_paths(void) {
-	const char *paths = getenv("ANYLINUX_INTERCEPT_EXECVE_PATHS");
-	return (paths && *paths) ? paths : NULL;
-}
 
 static int target_matches_intercept_paths(const char *target) {
 	const char *paths = intercept_exec_paths();
@@ -664,8 +732,8 @@ static int should_intercept_target(const char *target) {
 
 static char *find_in_path(const char *filename) {
 	const char *path_env = getenv("PATH");
-	if (!path_env || !*path_env)
-		path_env = saved_path[0] ? saved_path : "/usr/bin:/bin";
+	if (!path_env)
+		path_env = "/bin:/usr/bin";
 	const char *p = path_env;
 	for (;;) {
 		const char *end = strchr(p, ':');
@@ -679,8 +747,10 @@ static char *find_in_path(const char *filename) {
 		else
 			n = snprintf(candidate, sizeof candidate, "%.*s/%s",
 				     (int)len, p, filename);
+		struct stat st;
 		if (n > 0 && (size_t)n < sizeof candidate &&
-		    access(candidate, X_OK) == 0) {
+		    access(candidate, X_OK) == 0 &&
+		    stat(candidate, &st) == 0 && S_ISREG(st.st_mode)) {
 			char *resolved = realpath(candidate, NULL);
 			if (resolved)
 				return resolved;
@@ -714,14 +784,19 @@ static char *resolve_executable_path(const char *filename, int search_path) {
 	return find_in_path(filename);
 }
 
-static int get_sharun_path(char *out, size_t out_size) {
+static char *get_sharun_path(void) {
 	const char *dir = saved_sharun_dir[0] ? saved_sharun_dir : saved_appdir;
 	if (!dir || !*dir)
-		return 0;
-	int n = snprintf(out, out_size, "%s/sharun", dir);
-	if (n < 0 || (size_t)n >= out_size)
-		return 0;
-	return access(out, X_OK) == 0;
+		return NULL;
+	char *path = malloc(strlen(dir) + sizeof("/sharun"));
+	if (!path)
+		return NULL;
+	sprintf(path, "%s/sharun", dir);
+	if (access(path, X_OK) != 0) {
+		free(path);
+		return NULL;
+	}
+	return path;
 }
 
 static char **build_redirect_argv(const char *sharun_path, const char *target,
@@ -744,13 +819,14 @@ static char **build_redirect_argv(const char *sharun_path, const char *target,
 
 typedef struct {
 	char *target;
-	char sharun_path[PATH_MAX];
+	char *sharun_path;
 	char **argv;
 	char **env;
 } intercept_redirect_t;
 
 static void free_intercept_redirect(intercept_redirect_t *redirect) {
 	free(redirect->target);
+	free(redirect->sharun_path);
 	free(redirect->argv);
 	env_free(redirect->env);
 	memset(redirect, 0, sizeof *redirect);
@@ -766,8 +842,12 @@ static int prepare_intercept_redirect(const char *filename, int search_path,
 	char *target = resolve_executable_path(filename, search_path);
 	if (!target)
 		return 0;
-	if (!should_intercept_target(target) ||
-	    !get_sharun_path(redirect->sharun_path, sizeof redirect->sharun_path)) {
+	if (!should_intercept_target(target)) {
+		free(target);
+		return 0;
+	}
+	redirect->sharun_path = get_sharun_path();
+	if (!redirect->sharun_path) {
 		free(target);
 		return 0;
 	}
@@ -807,8 +887,13 @@ static int spawn_common(posix_spawn_func_t fn,
 		}
 	}
 
+	// File actions can change the child's working directory, so only resolve
+	// absolute paths in the parent when they are present.
+	int allow_intercept = file_actions == NULL ||
+	                      (path && path[0] == '/');
 	intercept_redirect_t redirect;
-	if (prepare_intercept_redirect(path, search_path, argv, env, &redirect)) {
+	if (allow_intercept &&
+	    prepare_intercept_redirect(path, search_path, argv, env, &redirect)) {
 		DEBUG_PRINT("Intercepting spawn of %s through %s\n",
 			    redirect.target, redirect.sharun_path);
 		int ret = fn(pid, redirect.sharun_path, file_actions, attrp,
@@ -824,9 +909,13 @@ static int spawn_common(posix_spawn_func_t fn,
 		free_intercept_redirect(&redirect);
 	}
 
+	const char *spawn_path = path;
+	if (target_exe[0] && is_proc_self_exe(path))
+		spawn_path = target_exe;
+
 	// posix_spawn(3) may be called with a NULL envp, which means an empty
 	// environment; there is nothing to clean in that case
-	int ret = fn(pid, path, file_actions, attrp, argv, env);
+	int ret = fn(pid, spawn_path, file_actions, attrp, argv, env);
 
 	if (env != envp)
 		env_free(env);
@@ -937,8 +1026,11 @@ static int exec_common(execve_func_t function, const char *filename, char* const
 		free_intercept_redirect(&redirect);
 	}
 
-	DEBUG_PRINT("Calling exec for %s\n", filename);
-	int ret = function(filename, argv, env);
+	const char *exec_filename = filename;
+	if (target_exe[0] && is_proc_self_exe(filename))
+		exec_filename = target_exe;
+	DEBUG_PRINT("Calling exec for %s\n", exec_filename);
+	int ret = function(exec_filename, argv, env);
 
 	if (ret == -1) DEBUG_PRINT("Underlying exec returned -1, errno=%d (%s)\n", errno, strerror(errno));
 	if (fullpath && fullpath != filename) free(fullpath);
@@ -1186,14 +1278,14 @@ static ssize_t fake_target_readlink(char *buf, size_t bufsiz) {
 // Intercepted targets are run through sharun, so the kernel reports sharun or
 // the bundled loader as /proc/self/exe. Report the real target path instead.
 VISIBLE ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
-	if (is_proc_self_exe(pathname) && target_exe[0]) {
+	if (target_exe[0] && is_proc_self_exe(pathname)) {
 		ssize_t ret = fake_target_readlink(buf, bufsiz);
 		if (ret >= 0)
 			DEBUG_PRINT("Faking readlink(%s) -> %s\n", pathname, target_exe);
 		return ret;
 	}
 
-	static readlink_func_t real;
+	readlink_func_t real = real_readlink;
 	if (!real)
 		real = (readlink_func_t)dlsym(RTLD_NEXT, "readlink");
 	if (!real) {
@@ -1204,14 +1296,14 @@ VISIBLE ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
 }
 
 VISIBLE ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz) {
-	if (is_proc_self_exe(pathname) && target_exe[0]) {
+	if (target_exe[0] && is_proc_self_exe(pathname)) {
 		ssize_t ret = fake_target_readlink(buf, bufsiz);
 		if (ret >= 0)
 			DEBUG_PRINT("Faking readlinkat(%s) -> %s\n", pathname, target_exe);
 		return ret;
 	}
 
-	static readlinkat_func_t real;
+	readlinkat_func_t real = real_readlinkat;
 	if (!real)
 		real = (readlinkat_func_t)dlsym(RTLD_NEXT, "readlinkat");
 	if (!real) {
@@ -1223,14 +1315,14 @@ VISIBLE ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bu
 
 VISIBLE ssize_t __readlink_chk(const char *pathname, char *buf,
 		size_t bufsiz, size_t buflen) {
-	if (is_proc_self_exe(pathname) && target_exe[0] && bufsiz <= buflen) {
+	if (target_exe[0] && is_proc_self_exe(pathname) && bufsiz <= buflen) {
 		ssize_t ret = fake_target_readlink(buf, bufsiz);
 		if (ret >= 0)
 			DEBUG_PRINT("Faking readlink(%s) -> %s\n", pathname, target_exe);
 		return ret;
 	}
 
-	static readlink_chk_func_t real;
+	readlink_chk_func_t real = real_readlink_chk;
 	if (!real)
 		real = (readlink_chk_func_t)dlsym(RTLD_NEXT, "__readlink_chk");
 	if (!real) {
@@ -1242,14 +1334,14 @@ VISIBLE ssize_t __readlink_chk(const char *pathname, char *buf,
 
 VISIBLE ssize_t __readlinkat_chk(int dirfd, const char *pathname, char *buf,
 		size_t bufsiz, size_t buflen) {
-	if (is_proc_self_exe(pathname) && target_exe[0] && bufsiz <= buflen) {
+	if (target_exe[0] && is_proc_self_exe(pathname) && bufsiz <= buflen) {
 		ssize_t ret = fake_target_readlink(buf, bufsiz);
 		if (ret >= 0)
 			DEBUG_PRINT("Faking readlinkat(%s) -> %s\n", pathname, target_exe);
 		return ret;
 	}
 
-	static readlinkat_chk_func_t real;
+	readlinkat_chk_func_t real = real_readlinkat_chk;
 	if (!real)
 		real = (readlinkat_chk_func_t)dlsym(RTLD_NEXT, "__readlinkat_chk");
 	if (!real) {

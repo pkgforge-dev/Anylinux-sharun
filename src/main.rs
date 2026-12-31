@@ -2,7 +2,7 @@ use std::{
 	env,
 	str::FromStr,
 	path::{Path, PathBuf},
-	ffi::CString,
+	ffi::{CStr, CString},
 	process::{Command, exit},
 	os::unix::{fs::PermissionsExt, process::CommandExt},
 };
@@ -23,6 +23,28 @@ const SHARUN_NAME: &str = env!("CARGO_PKG_NAME");
 /// is intentionally long so it cannot collide with an application argument.
 const SHARUN_NNP_PROBE_FLAG: &str =
 	"--sharun-internal-probe-execve-after-no-new-privs";
+
+const INTERCEPT_PATHS_ENV: &str = "ANYLINUX_INTERCEPT_EXECVE_PATHS";
+const TARGET_EXE_ENV: &str = "_SHARUN_TARGET_EXE";
+const TARGET_ARGV0_ENV: &str = "_SHARUN_TARGET_ARGV0";
+
+/// Read and remove a marker passed by anylinux, overwriting its original
+/// environment string so it cannot show up in /proc/self/environ.
+fn consume_internal_env(key: &str) -> Option<String> {
+	let ckey = CString::new(key).ok()?;
+	unsafe {
+		let value_ptr = nix::libc::getenv(ckey.as_ptr());
+		if value_ptr.is_null() {
+			return None
+		}
+		let len = nix::libc::strlen(value_ptr);
+		let value = CStr::from_ptr(value_ptr).to_str().ok().map(str::to_owned);
+		let entry_ptr = (value_ptr as *mut u8).sub(key.len() + 1);
+		env::remove_var(key);
+		std::ptr::write_bytes(entry_ptr, 0, key.len() + 1 + len);
+		value
+	}
+}
 
 
 fn print_usage() {
@@ -82,10 +104,17 @@ fn main() {
 
 	let mut exec_args: Vec<String> = env::args().collect();
 
-	// Internal argv[0] passed by anylinux when it intercepts an external exec.
-	// Consume it here so it is not inherited by the target.
-	let target_argv0 = env::var("_SHARUN_TARGET_ARGV0").ok();
-	env::remove_var("_SHARUN_TARGET_ARGV0");
+	// Internal markers passed by anylinux when it intercepts an external exec.
+	// Only honor them when the interception feature is configured, and consume
+	// them so they are not inherited by the target.
+	let intercept_enabled = env::var(INTERCEPT_PATHS_ENV)
+		.is_ok_and(|paths| !paths.is_empty());
+	let (target_exe, target_argv0) = if intercept_enabled {
+		(consume_internal_env(TARGET_EXE_ENV),
+		 consume_internal_env(TARGET_ARGV0_ENV))
+	} else {
+		(None, None)
+	};
 
 	let sharun = env::current_exe().unwrap_or_else(|err|{
 		eprintln!("Failed to get sharun path: {err}");
@@ -475,6 +504,11 @@ fn main() {
 		for arg in &exec_args {
 			interpreter_args.push(CString::from_str(arg).unwrap_or_default())
 		}
+	}
+
+	if let Some(target_exe) = &target_exe {
+		// AnyLinux in the target consumes this marker at load time.
+		env::set_var(TARGET_EXE_ENV, target_exe);
 	}
 
 	if is_static_bin {
