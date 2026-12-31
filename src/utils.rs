@@ -366,6 +366,41 @@ pub fn add_to_env<K: AsRef<OsStr>, V: AsRef<OsStr>>(key: K, val: V) {
 	}
 }
 
+fn find_matching_brace(s: &str) -> Option<usize> {
+	let bytes = s.as_bytes();
+	let mut depth = 1usize;
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+			depth += 1;
+			i += 2;
+			continue
+		}
+		if bytes[i] == b'}' {
+			depth -= 1;
+			if depth == 0 {
+				return Some(i)
+			}
+		}
+		i += 1;
+	}
+	None
+}
+
+fn expand_braced(expr: &str) -> String {
+	if let Some(pos) = expr.find(":-") {
+		let name = &expr[..pos];
+		if !name.is_empty() {
+			let default = &expr[pos + 2..];
+			return match env::var(name) {
+				Ok(value) if !value.is_empty() => value,
+				_ => expand_vars(default),
+			}
+		}
+	}
+	env::var(expr).unwrap_or_else(|_| format!("${{{expr}}}"))
+}
+
 pub fn expand_vars(val: &str) -> String {
 	let mut out = String::new();
 	let mut rest = val;
@@ -373,9 +408,8 @@ pub fn expand_vars(val: &str) -> String {
 		out.push_str(&rest[..start]);
 		rest = &rest[start + 1..];
 		if let Some(stripped) = rest.strip_prefix('{') {
-			if let Some(end) = stripped.find('}') {
-				let name = &stripped[..end];
-				out.push_str(&env::var(name).unwrap_or_else(|_| format!("${{{name}}}")));
+			if let Some(end) = find_matching_brace(stripped) {
+				out.push_str(&expand_braced(&stripped[..end]));
 				rest = &stripped[end + 1..];
 				continue
 			}
@@ -571,7 +605,8 @@ pub fn get_ld_cache_dirs(cache_file: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use super::get_elf;
+	use std::env;
+	use super::{expand_vars, get_elf};
 
 	// minimal ELF64 file, a two entry section table sits at the end and
 	// e_shoff/e_shnum are written in the requested endianness, get_elf
@@ -611,6 +646,31 @@ mod tests {
 		let bytes = get_elf(&path.to_string_lossy().to_string(), false).unwrap();
 		assert_eq!(bytes.len(), 192);
 		std::fs::remove_file(&path).unwrap();
+	}
+
+	#[test]
+	fn expand_vars_defaults() {
+		let name = "SHARUN_TEST_EXPAND_VAR";
+		let fallback = "SHARUN_TEST_EXPAND_FALLBACK";
+		env::remove_var(name);
+		env::set_var(fallback, "/tmp/fallback");
+
+		assert_eq!(expand_vars(&format!("${{{name}:-${{{fallback}}}/app}}")),
+			"/tmp/fallback/app");
+		assert_eq!(expand_vars(&format!("${{{name}:-${fallback}/app}}")),
+			"/tmp/fallback/app");
+		assert_eq!(expand_vars(&format!("${{{name}}}")), format!("${{{name}}}"));
+
+		env::set_var(name, "");
+		assert_eq!(expand_vars(&format!("${{{name}:-${{{fallback}}}/app}}")),
+			"/tmp/fallback/app");
+
+		env::set_var(name, "/custom");
+		assert_eq!(expand_vars(&format!("${{{name}:-${{{fallback}}}/app}}")),
+			"/custom");
+		assert_eq!(expand_vars(&format!("${{{fallback}}}")), "/tmp/fallback");
+		env::remove_var(name);
+		env::remove_var(fallback);
 	}
 }
 
