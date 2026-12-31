@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <sys/auxv.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -49,6 +50,15 @@ typedef ssize_t (*readlink_chk_func_t)(const char *, char *, size_t, size_t);
 typedef ssize_t (*readlinkat_chk_func_t)(int, const char *, char *, size_t, size_t);
 
 #define VISIBLE __attribute__ ((visibility ("default")))
+
+#ifndef _SC_MINSIGSTKSZ
+#define _SC_MINSIGSTKSZ 249
+#endif
+#ifndef _SC_SIGSTKSZ
+#define _SC_SIGSTKSZ 250
+#endif
+
+#define CHILD_STACK_FLOOR 65536
 
 static int feature_enabled;
 static int feature_initialized;
@@ -359,6 +369,53 @@ static void copy_path(char *dst, size_t dst_size, const char *src) {
 	dst[len] = '\0';
 }
 
+typedef long (*sysconf_func_t)(int);
+
+static _Atomic(sysconf_func_t) real_sysconf;
+
+static int sysconf_is_sigstksz(int name) {
+	return name == _SC_SIGSTKSZ || name == _SC_MINSIGSTKSZ;
+}
+
+static void init_sysconf(void) {
+	if (atomic_load_explicit(&real_sysconf, memory_order_relaxed))
+		return;
+
+	sysconf_func_t real =
+		(sysconf_func_t)dlsym(RTLD_NEXT, "sysconf");
+	if (real)
+		atomic_store_explicit(&real_sysconf, real,
+		                      memory_order_release);
+}
+
+static long sysconf_floor(int name, int apply_floor) {
+	int saved_errno = errno;
+	sysconf_func_t real =
+		atomic_load_explicit(&real_sysconf, memory_order_acquire);
+
+	if (!real) {
+		real = (sysconf_func_t)dlsym(RTLD_NEXT, "sysconf");
+		if (!real) {
+			if (apply_floor && sysconf_is_sigstksz(name)) {
+				errno = saved_errno;
+				return CHILD_STACK_FLOOR;
+			}
+			errno = ENOSYS;
+			return -1;
+		}
+		atomic_store_explicit(&real_sysconf, real,
+		                      memory_order_release);
+	}
+
+	long value = real(name);
+	if (apply_floor && sysconf_is_sigstksz(name) &&
+	    value < CHILD_STACK_FLOOR) {
+		errno = saved_errno;
+		return CHILD_STACK_FLOOR;
+	}
+	return value;
+}
+
 /* Capture the state needed by early constructors before the preload
  * constructor runs. No filesystem access here. */
 static void ensure_identity(void) {
@@ -387,6 +444,11 @@ static void ensure_identity(void) {
 		copy_path(saved_target_exe, sizeof saved_target_exe, target);
 }
 
+VISIBLE long sysconf(int name) {
+	ensure_identity();
+	return sysconf_floor(name, feature_enabled);
+}
+
 static int prepare_redirect(const char *filename, int search_path,
                             char *const argv[], redirect_t *redirect) {
 	memset(redirect, 0, sizeof *redirect);
@@ -413,6 +475,7 @@ static int prepare_redirect(const char *filename, int search_path,
 
 __attribute__((constructor))
 static void init_exec_intercept(void) {
+	init_sysconf();
 	real_readlink = (readlink_func_t)dlsym(RTLD_NEXT, "readlink");
 	real_readlinkat = (readlinkat_func_t)dlsym(RTLD_NEXT, "readlinkat");
 	real_readlink_chk = (readlink_chk_func_t)dlsym(RTLD_NEXT, "__readlink_chk");
